@@ -14,9 +14,8 @@ Layer 3 of [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/r
 
 ## Status
 
-- **Implemented, version `0.1.0-next.0` (Changesets pre mode `next`), not released.** No GitHub repo yet; npm name `@strutvane/files` not reserved.
-- **TEMPORARY:** `pnpm-workspace.yaml` links `@strutvane/contracts` and `@strutvane/core` to the sibling checkouts (`link:../…`) until both are on npm. `check-deps` rejects it; remove before pushing (ADR-0016).
-- strutvane-tooling has no `files` sync target yet: the synced files here were copied from `logs` verbatim. Add the target in `tooling/manifest.json` and re-sync.
+- **Version `0.1.0`** (plain 0.x, Changesets pre mode exited 2026-12-02), prepared for its first release; not on npm yet (only the reserved placeholder). Peer `@strutvane/framework` `^0.3.0` (dev `0.3.1`).
+- Branch memory: `NEXT.md`.
 
 ## Code map
 
@@ -33,8 +32,8 @@ Layer 3 of [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/r
 
 ## Commands
 
-- `corepack pnpm@12.18.0 run ci`: the gate (Biome → tsc → Vitest + coverage 90/90/85/90 → tsdown).
-- `corepack pnpm@12.18.0 run test:integration`: SeaweedFS (S3 API), Azurite, PostgreSQL 18 with RLS. Containers are labelled `strutvane-files-test=1` and removed after.
+- `npm run ci`: the gate (Biome → tsc → Vitest + coverage 90/90/85/90 → tsdown).
+- `npm run test:integration`: SeaweedFS (S3 API), Azurite, PostgreSQL 18 with RLS. Containers are labelled `strutvane-files-test=1` and removed after.
 
 ## Gotchas
 
@@ -45,7 +44,7 @@ Layer 3 of [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/r
 
 ## Boundaries (non-negotiable)
 
-- Allowed dependencies: `@strutvane/contracts` and `@strutvane/core` only. Never import `framework`, `auth`, `ui` or `logs`. Key safety and MIME detection mirror the framework's rules (candidate to move into core).
+- Allowed dependency: the published `@strutvane/framework` (peer + dev), through its subpaths. Never import other add-ons (`auth`, `ui`, `log-viewer`, ...). Key safety and MIME detection mirror the framework's rules (candidate to move into core).
 - Cooperation with other packages happens only through contracts types, container tokens, hooks, events and the installer (integration map).
 - Public API changes need a changeset, docs and tests. Contract changes need an RFC.
 - Docker is local-only and never committed (ADR-0006). Secrets never in code, logs or `.env.example`.
