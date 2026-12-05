@@ -1,5 +1,14 @@
 # NEXT.md: `v2/files` (`@strutvane/files`)
 
+## 2026-12-06: framework 0.3 (plan item 0.4-6, decision #141)
+
+- `@strutvane/framework` dev `0.3.1` (npm `latest`), peer and `strutvane.compat` `^0.3.0`. No source
+  change was needed: `/contracts` and `/core` exist in 0.3.1 and the typecheck and tests pass against it.
+  The lockfile's own version (still `0.1.0-next.0`) is now `0.1.0`. Version stays `0.1.0`.
+- `npm ci` then `npm run ci` 3x in a row, all exit 0: 16 files, 298 tests, coverage 97.27 / 91.42 /
+  95.9 / 98.53. Integration suite (Docker) not re-run.
+- Still not merged: the lead merges once the npm trusted publisher and `RELEASE_ENABLED` are set up.
+
 ## 2026-12-02: release preparation for `0.1.0` (plain 0.x)
 
 - Merged `origin/main` (copyright holder, TRADEMARKS.md). Changesets pre mode exited; `changeset version`

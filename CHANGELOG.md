@@ -15,7 +15,7 @@
 
 ### Patch Changes
 
-- First plain 0.x release (no `-next` tag). `@strutvane/framework` is now a peer at `^0.2.0-next.6`, the version npm serves as `latest`, and the package is built and tested against it.
+- First plain 0.x release (no `-next` tag). `@strutvane/framework` is now a peer at `^0.3.0` (also `strutvane.compat`); the package is built and tested against `0.3.1`, the version npm serves as `latest`.
 
 ## 0.1.0-next.0
 

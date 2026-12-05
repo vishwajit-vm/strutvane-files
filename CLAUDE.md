@@ -14,7 +14,7 @@ Layer 3 of [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/r
 
 ## Status
 
-- **Version `0.1.0`** (plain 0.x, Changesets pre mode exited 2026-12-02), prepared for its first release; not on npm yet (only the reserved placeholder). Peer `@strutvane/framework` `^0.2.0-next.6`.
+- **Version `0.1.0`** (plain 0.x, Changesets pre mode exited 2026-12-02), prepared for its first release; not on npm yet (only the reserved placeholder). Peer `@strutvane/framework` `^0.3.0` (dev `0.3.1`).
 - Branch memory: `NEXT.md`.
 
 ## Code map
