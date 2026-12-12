@@ -1,5 +1,46 @@
 # NEXT.md: `v2/files` (`@strutvane/files`)
 
+## 2026-12-12 (later): two PR #5 CI failures fixed (test-only; no product change)
+
+GitHub CI run 49003806218 failed two jobs. Both causes were in tests, not in `src/`.
+
+- **`verify (macos-latest, node 24)`: `ERR_STREAM_WRITE_AFTER_END`.** The fake clamd server in
+  `test/quota-scan.test.ts` called `socket.end(reply)` on every `data` event that came after its
+  early reply ("size limit exceeded"). The scanner is still sending at that moment, so whether a
+  second `data` event arrives depends on how TCP splits the stream: macOS split it finer, the
+  second `end(reply)` wrote after end, and the server socket had no `error` listener, so it was an
+  uncaught exception. Fix: the helper ignores bytes after its reply (`socket.writableEnded`), like
+  a closed clamd; server-socket errors are collected (client hang-ups ECONNRESET/EPIPE ignored)
+  and `afterEach` asserts there are none, so a future helper bug fails its own test instead of
+  the run. New deterministic regression test "fake clamd ignores bytes that arrive after its
+  reply": a half-open client keeps writing after it read the reply; with the guard removed it
+  fails every time with exactly `ERR_STREAM_WRITE_AFTER_END`.
+  - Why `src/clamav/scanner.ts` is safe: it stops writing once any reply byte arrives (`stop()`),
+    has an `error` listener on its socket, turns every write-callback error into
+    `ScanUnavailableError` through `fail()` (settled-once), and calls `socket.end()` without data,
+    which never errors on an already-ended socket.
+- **`integration`: SeaweedFS "service did not become ready in time".** The SeaweedFS image's
+  entrypoint drops root and runs the server as its `seaweed` user. On Linux the bind-mounted
+  config folder keeps its host mode, and `mkdtemp` makes it 0700 for the runner, so the server
+  could not open `s3.json`, exited at once (`--rm` removed it and its logs), and the suite polled
+  a dead port for 90 s. Docker Desktop on Windows/macOS hides host permissions, so it never failed
+  locally. Reproduced locally by recreating the 0700/uid-1001 folder inside the container: exit
+  255, `open /etc/sv/s3.json: permission denied`. Fix: `chmod` the folder 0755 and file 0644
+  (throwaway test credentials); the image is pinned to `chrislusf/seaweedfs:4.57` (same digest as
+  `latest` today) instead of `latest`.
+  - `test/integration/docker.ts`: containers no longer use `--rm` (`stop()` still `rm -f`s them),
+    and `waitFor(check, timeout, container)` stops as soon as the container is not running and
+    reports its state, its error lines and the last output. A crash now fails in ~3 s with the
+    cause instead of after the whole timeout. All three suites pass their container.
+  - Nothing in the synced `ci.yml` needed changing.
+- Results (this session's own runs, Windows + Docker Desktop): `npm run ci` 3x in a row, all
+  exit 0: 16 files, 299 tests (298 + the regression test), coverage 97.27 / 91.42 / 95.9 / 98.53;
+  `npm run test:integration` on the final code: 3 files, 23 tests passed, no containers left.
+  The fail-fast path was checked by hand with a SeaweedFS started on a missing config file
+  (failed in 3.2 s showing the `fail to read /nope/s3.json` line).
+- Next: PR #5 CI green on all jobs (Linux integration is the real proof of the SeaweedFS fix),
+  then the lead merges once the npm trusted publisher and `RELEASE_ENABLED` are set up.
+
 ## 2026-12-12: framework 0.4 (`release/0.1.0`, PR #5)
 
 - `@strutvane/framework` dev `0.4.2` (npm `latest`), peer and `strutvane.compat` `^0.4.0` (the 0.4 CLI

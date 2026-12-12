@@ -53,7 +53,7 @@ beforeAll(async () => {
     password: OWNER_PASSWORD,
     database: 'postgres',
   })
-  await waitFor(async () => (await owner.query('SELECT 1')).rowCount === 1)
+  await waitFor(async () => (await owner.query('SELECT 1')).rowCount === 1, 60_000, postgres)
   await owner.query(
     `CREATE ROLE app_runtime LOGIN PASSWORD '${RUNTIME_PASSWORD}' NOSUPERUSER NOBYPASSRLS`,
   )

@@ -29,10 +29,14 @@ beforeAll(async () => {
   const port = await azurite.port(10000)
   const connectionString = `DefaultEndpointsProtocol=http;AccountName=${ACCOUNT};AccountKey=${KEY};BlobEndpoint=http://127.0.0.1:${port}/${ACCOUNT};` // trufflehog:ignore
   service = BlobServiceClient.fromConnectionString(connectionString)
-  await waitFor(async () => {
-    await service.getContainerClient('files').createIfNotExists()
-    return true
-  })
+  await waitFor(
+    async () => {
+      await service.getContainerClient('files').createIfNotExists()
+      return true
+    },
+    60_000,
+    azurite,
+  )
   disk = await createAzureBlobDisk({
     containerName: 'files',
     auth: { connectionString },
