@@ -9,6 +9,8 @@
 #   repeat         R2: the test suite three times in a row; one red run means a flaky test.
 #   security       R3: `npm audit --omit=dev --audit-level=high` and a TruffleHog secrets scan.
 #   package-check  R5: tarball contents, publint and @arethetypeswrong/cli on the packed tarball.
+#   integration    R2: `npm run test:integration` against real servers (Docker on the Linux runner),
+#                  only in repos that define that script; elsewhere the job checks and passes.
 # Every job runs Node with --unhandled-rejections=strict (R2): a forgotten rejection crashes the
 # test run instead of passing silently.
 # npm only (hub docs/18 §7). Dependencies always come from the npm registry exactly as pinned in
@@ -192,3 +194,52 @@ jobs:
       - name: Are the types wrong? (exports resolve in TypeScript, node16 and bundler)
         shell: bash
         run: npm exec --yes --package=@arethetypeswrong/cli@0.18.5 -- attw "$RUNNER_TEMP"/pack/*.tgz --profile esm-only
+
+  # Suites that need a real server (Redis with ACL users and TLS, Postgres, S3-compatible storage)
+  # live in `npm run test:integration`, which `npm run ci` doesn't run. Before this job they ran only
+  # when someone remembered to start them locally (strutvane-tooling#5). A repo opts in by defining
+  # the script; GitHub's Linux runners have Docker, and STRUTVANE_TEST_DOCKER=require makes suites
+  # that use the shared server helper fail instead of skipping when Docker is missing.
+  integration:
+    name: integration (real servers, when the repo has test:integration)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      STRUTVANE_TEST_DOCKER: require
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Does this repo define test:integration?
+        id: suite
+        shell: bash
+        run: |
+          present=$(node -p "Boolean(require('./package.json').scripts?.['test:integration'])")
+          echo "present=$present" >> "$GITHUB_OUTPUT"
+          [ "$present" = true ] || echo "No test:integration script: nothing to run."
+
+      - name: Set up Node 24
+        if: steps.suite.outputs.present == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Use npm 11.19.0
+        if: steps.suite.outputs.present == 'true'
+        run: npm install --global npm@11.19.0
+
+      - name: Install
+        if: steps.suite.outputs.present == 'true'
+        run: npm ci
+
+      # Some suites test the built output, so build once first.
+      - name: Build
+        if: steps.suite.outputs.present == 'true'
+        run: npm run build
+
+      - name: Integration tests against real servers
+        if: steps.suite.outputs.present == 'true'
+        run: npm run test:integration
