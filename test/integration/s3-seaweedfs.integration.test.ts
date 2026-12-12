@@ -1,12 +1,13 @@
 // S3Disk against a real S3-compatible server: SeaweedFS's S3 gateway (real SigV4 signatures,
 // presigned URL expiry, multipart). MinIO no longer publishes public container images, so
 // SeaweedFS stands in; the disk only uses the standard S3 API either way.
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CreateBucketCommand } from '@aws-sdk/client-s3'
-import { NotFoundError } from '@strutvane/core'
+import { CreateBucketCommand, HeadObjectCommand, type S3Client } from '@aws-sdk/client-s3'
+import { NotFoundError } from '@strutvane/framework/core'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { contentDisposition, stagingKey } from '../../src/keys.ts'
 import { createFileManager } from '../../src/manager.ts'
 import { MemoryFileStore } from '../../src/records.ts'
 import { createS3Client } from '../../src/s3/client.ts'
@@ -15,13 +16,18 @@ import { EXIF_MARKER, jpegWithGps, PDF } from '../helpers/fixtures.ts'
 import { readAll } from '../helpers/memory-disk.ts'
 import { type Container, startContainer, waitFor } from './docker.ts'
 
+// Pinned, not `latest`: a new SeaweedFS release can change flags or startup behaviour under the
+// suite. 4.57 is the version this suite was last verified against (2026-12-12).
+const IMAGE = 'chrislusf/seaweedfs:4.57'
+
 // Throwaway local credentials for a throwaway container (not secrets).
-const USER = 'svtestuser'
-const PASS = 'svtestpassword123'
+const USER = 'svtestuser' // trufflehog:ignore
+const PASS = 'svtestpassword123' // trufflehog:ignore
 
 let server: Container
 let configDir = ''
 let s3: S3Disk
+let raw: S3Client
 
 beforeAll(async () => {
   configDir = await mkdtemp(join(tmpdir(), 'sv-s3-config-'))
@@ -37,8 +43,15 @@ beforeAll(async () => {
       ],
     }),
   )
+  // The image's entrypoint drops root and runs the server as its own `seaweed` user. On Linux a
+  // bind mount keeps the host's owner and mode, and mkdtemp creates the folder as 0700 for the
+  // CI user, so `seaweed` could not open s3.json and the server exited at once (CI then waited
+  // the whole timeout). Docker Desktop (Windows, macOS) hides host permissions, which is why it
+  // only failed on GitHub's Linux runner. The file holds throwaway test credentials only.
+  await chmod(join(configDir, 's3.json'), 0o644)
+  await chmod(configDir, 0o755)
   server = await startContainer(
-    'chrislusf/seaweedfs:latest',
+    IMAGE,
     [8333],
     ['server', '-s3', '-s3.config=/etc/sv/s3.json', '-dir=/data'],
     {},
@@ -51,10 +64,15 @@ beforeAll(async () => {
     endpoint,
     credentials: { accessKeyId: USER, secretAccessKey: PASS },
   })
-  await waitFor(async () => {
-    await client.send(new CreateBucketCommand({ Bucket: 'uploads' }))
-    return true
-  }, 90_000)
+  await waitFor(
+    async () => {
+      await client.send(new CreateBucketCommand({ Bucket: 'uploads' }))
+      return true
+    },
+    90_000,
+    server,
+  )
+  raw = client
   s3 = new S3Disk({
     bucket: 'uploads',
     client,
@@ -167,5 +185,55 @@ describe('S3Disk on an S3-compatible server (SeaweedFS)', () => {
     expect(Buffer.from(downloaded).includes(EXIF_MARKER)).toBe(false)
     expect(downloaded.length).toBe(record.size)
     await expect(files.temporaryUrl('t2', fileId)).rejects.toBeInstanceOf(NotFoundError)
+  })
+})
+
+describe('direct uploads on SeaweedFS: client headers never reach the served object', () => {
+  test('unsigned headers on the PUT are either refused or replaced on confirm', async () => {
+    const files = createFileManager({
+      disks: { s3 },
+      defaultDisk: 's3',
+      store: new MemoryFileStore(),
+    })
+    const { fileId, upload } = await files.createDirectUpload({
+      tenantId: 't1',
+      resource: 'hdr',
+      contentType: 'application/pdf',
+      size: PDF.length,
+      rules: { accept: ['application/pdf'] },
+      clientName: 'report.pdf',
+    })
+    const record = await files.get('t1', fileId)
+    const hostile = await fetch(upload.url, {
+      method: 'PUT',
+      headers: {
+        ...upload.headers,
+        'content-disposition': 'inline; filename="page.html"',
+        'cache-control': 'public, max-age=31536000',
+        'x-amz-meta-sv_visibility': 'public',
+      },
+      body: Buffer.from(PDF),
+    })
+    if (hostile.status !== 200) {
+      // Refused by the server (unsigned x-amz-* header): upload again the way the URL says.
+      expect(hostile.status).toBe(403)
+      const plain = await fetch(upload.url, {
+        method: 'PUT',
+        headers: { ...upload.headers, 'content-disposition': 'inline; filename="page.html"' },
+        body: Buffer.from(PDF),
+      })
+      expect(plain.status).toBe(200)
+    }
+    const confirmed = await files.confirmDirectUpload({ tenantId: 't1', fileId })
+    const head = await raw.send(
+      new HeadObjectCommand({ Bucket: 'uploads', Key: `app/${record.key}` }), // root 'app'
+    )
+    expect(head.ContentType).toBe('application/pdf')
+    expect(head.ContentDisposition).toBe(contentDisposition('inline', 'report.pdf'))
+    expect(head.CacheControl).toBeUndefined()
+    expect(head.Metadata?.['sv_visibility']).toBe('private')
+    expect(head.Metadata?.['sv_sha256']).toBe(confirmed.sha256)
+    expect(await s3.exists(stagingKey(record.key))).toBe(false)
+    await expect(files.url('t1', fileId)).rejects.toBeInstanceOf(NotFoundError)
   })
 })

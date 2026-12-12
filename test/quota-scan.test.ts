@@ -1,4 +1,5 @@
-import { createServer, type Server, type Socket } from 'node:net'
+import { once } from 'node:events'
+import { connect, createServer, type Server, type Socket } from 'node:net'
 import { afterEach, describe, expect, test } from 'vitest'
 import { createClamAvScanner, parseClamdReply } from '../src/clamav/scanner.ts'
 import { FileInfectedError, QuotaExceededError, ScanUnavailableError } from '../src/errors.ts'
@@ -18,6 +19,7 @@ describe('quotas', () => {
       used: 60,
       requested: 50,
       available: 40,
+      scope: 'tenant',
     })
     await quota.reserve('big', 500) // other tenants are independent
     await release()
@@ -98,6 +100,10 @@ type Behaviour = 'clean' | 'infected' | 'error' | 'hang' | 'early-reply' | 'garb
 interface FakeClamd {
   port: number
   received: () => Buffer
+  /** Errors on the server's own sockets, other than a client hanging up (ECONNRESET, EPIPE). */
+  errors: () => Error[]
+  /** Resolves once every connection the server accepted has closed on the server side. */
+  idle: () => Promise<void>
   close: () => Promise<void>
 }
 
@@ -106,11 +112,28 @@ const EICAR = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$
 async function startClamd(behaviour: Behaviour): Promise<FakeClamd> {
   let received = Buffer.alloc(0)
   const sockets = new Set<Socket>()
+  const errors: Error[] = []
+  const idleWaiters: Array<() => void> = []
   const server: Server = createServer((socket) => {
     sockets.add(socket)
-    socket.on('close', () => sockets.delete(socket))
+    socket.on('close', () => {
+      sockets.delete(socket)
+      if (sockets.size === 0) for (const wake of idleWaiters.splice(0)) wake()
+    })
+    // Without a listener, any error on this socket would be an uncaught exception in the test
+    // run. Collect it instead, so the test that caused it fails with a clear assertion. A client
+    // hanging up mid-stream (abort, timeout) is expected and ignored.
+    socket.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') errors.push(error)
+    })
     let buffer = Buffer.alloc(0)
     socket.on('data', (data: Buffer) => {
+      // clamd answers once and then hangs up. The client may still be sending when the answer
+      // goes out (it always is in the early-reply case), so more 'data' events can follow the
+      // reply; how many depends on how TCP splits the stream (macOS CI splits it finer than
+      // Windows or Linux). Ignore them, as a closed clamd would: calling end(reply) a second
+      // time writes after end, which used to crash the run with ERR_STREAM_WRITE_AFTER_END.
+      if (socket.writableEnded) return
       buffer = Buffer.concat([buffer, data])
       if (buffer.toString('latin1').startsWith('zPING\0')) {
         socket.end('PONG\0')
@@ -151,6 +174,12 @@ async function startClamd(behaviour: Behaviour): Promise<FakeClamd> {
   return {
     port: address.port,
     received: () => received,
+    errors: () => [...errors],
+    idle: () =>
+      new Promise<void>((resolve) => {
+        if (sockets.size === 0) resolve()
+        else idleWaiters.push(resolve)
+      }),
     close: () =>
       new Promise((resolve) => {
         for (const s of sockets) s.destroy()
@@ -162,8 +191,10 @@ async function startClamd(behaviour: Behaviour): Promise<FakeClamd> {
 describe('ClamAV scanner (INSTREAM)', () => {
   let clamd: FakeClamd | undefined
   afterEach(async () => {
+    const serverErrors = clamd?.errors() ?? []
     await clamd?.close()
     clamd = undefined
+    expect(serverErrors).toEqual([])
   })
 
   test('clean file: streams every byte in length-prefixed chunks', async () => {
@@ -193,6 +224,28 @@ describe('ClamAV scanner (INSTREAM)', () => {
       )
     },
   )
+
+  test('fake clamd ignores bytes that arrive after its reply (no write after end)', async () => {
+    // Regression for a macOS-only CI crash (ERR_STREAM_WRITE_AFTER_END from this helper, not
+    // from the scanner). It makes the race deterministic: a half-open client keeps sending after
+    // it has read the early reply, so the server always gets 'data' after it called end().
+    clamd = await startClamd('early-reply')
+    const client = connect({ host: '127.0.0.1', port: clamd.port, allowHalfOpen: true })
+    await once(client, 'connect')
+    const chunks: Buffer[] = []
+    client.on('data', (chunk: Buffer) => chunks.push(chunk))
+    const ended = once(client, 'end')
+    client.write(Buffer.concat([Buffer.from('zINSTREAM\0'), Buffer.alloc(32, 0x78)]))
+    await ended
+    expect(Buffer.concat(chunks).toString('latin1')).toBe('INSTREAM size limit exceeded. ERROR\0')
+    // The server has answered and half-closed. Keep sending, like a scanner mid-stream.
+    await new Promise<void>((resolve, reject) => {
+      client.write(Buffer.alloc(64, 0x78), (error) => (error ? reject(error) : resolve()))
+    })
+    client.end()
+    await clamd.idle() // the server saw the late bytes, then the client's FIN, and closed
+    expect(clamd.errors()).toEqual([])
+  })
 
   test('scanner down (connection refused) → SCAN_UNAVAILABLE, so uploads fail closed', async () => {
     const dead = await startClamd('clean')

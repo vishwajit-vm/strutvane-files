@@ -1,9 +1,10 @@
 // AzureBlobDisk against Azurite (the official Azure Storage emulator).
 import { BlobServiceClient } from '@azure/storage-blob'
-import { NotFoundError } from '@strutvane/core'
+import { NotFoundError } from '@strutvane/framework/core'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import type { AzureBlobDisk } from '../../src/azure/disk.ts'
 import { createAzureBlobDisk } from '../../src/azure/factory.ts'
+import { contentDisposition, stagingKey } from '../../src/keys.ts'
 import { createFileManager } from '../../src/manager.ts'
 import { MemoryFileStore } from '../../src/records.ts'
 import { PDF } from '../helpers/fixtures.ts'
@@ -13,10 +14,11 @@ import { type Container, startContainer, waitFor } from './docker.ts'
 // Azurite's published development account (documented by Microsoft; not a secret).
 const ACCOUNT = 'devstoreaccount1'
 const KEY =
-  'Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=='
+  'Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==' // trufflehog:ignore
 
 let azurite: Container
 let disk: AzureBlobDisk
+let service: BlobServiceClient
 
 beforeAll(async () => {
   azurite = await startContainer(
@@ -25,12 +27,16 @@ beforeAll(async () => {
     ['azurite-blob', '--blobHost', '0.0.0.0', '--skipApiVersionCheck', '--loose'],
   )
   const port = await azurite.port(10000)
-  const connectionString = `DefaultEndpointsProtocol=http;AccountName=${ACCOUNT};AccountKey=${KEY};BlobEndpoint=http://127.0.0.1:${port}/${ACCOUNT};`
-  const service = BlobServiceClient.fromConnectionString(connectionString)
-  await waitFor(async () => {
-    await service.getContainerClient('files').createIfNotExists()
-    return true
-  })
+  const connectionString = `DefaultEndpointsProtocol=http;AccountName=${ACCOUNT};AccountKey=${KEY};BlobEndpoint=http://127.0.0.1:${port}/${ACCOUNT};` // trufflehog:ignore
+  service = BlobServiceClient.fromConnectionString(connectionString)
+  await waitFor(
+    async () => {
+      await service.getContainerClient('files').createIfNotExists()
+      return true
+    },
+    60_000,
+    azurite,
+  )
   disk = await createAzureBlobDisk({
     containerName: 'files',
     auth: { connectionString },
@@ -124,5 +130,57 @@ describe('AzureBlobDisk on Azurite', () => {
       files.confirmDirectUpload({ tenantId: 't1', fileId: bad.fileId, rules: declared.rules }),
     ).rejects.toBeDefined()
     expect((await disk.list('tenants/t1/docs/')).items).toHaveLength(1)
+  })
+})
+
+describe('direct uploads on Azurite: client headers never reach the served blob', () => {
+  test('content type, disposition and metadata sent with the PUT are replaced on confirm', async () => {
+    const files = createFileManager({
+      disks: { azure: disk },
+      defaultDisk: 'azure',
+      store: new MemoryFileStore(),
+    })
+    const { fileId, upload } = await files.createDirectUpload({
+      tenantId: 't1',
+      resource: 'hdr',
+      contentType: 'application/pdf',
+      size: PDF.length,
+      rules: { accept: ['application/pdf'] },
+      clientName: 'report.pdf',
+    })
+    const record = await files.get('t1', fileId)
+    // The SAS signs none of these: the emulator stores whatever the client sends.
+    const put = await fetch(upload.url, {
+      method: 'PUT',
+      headers: {
+        ...upload.headers,
+        'x-ms-blob-content-type': 'text/html',
+        'x-ms-blob-content-disposition': 'inline; filename="page.html"',
+        'x-ms-blob-cache-control': 'public, max-age=31536000',
+        'x-ms-meta-sv_visibility': 'public',
+        'x-ms-meta-u_role': 'admin',
+      },
+      body: Buffer.from(PDF),
+    })
+    expect(put.status).toBe(201)
+    const confirmed = await files.confirmDirectUpload({ tenantId: 't1', fileId })
+    const blob = service.getContainerClient('files').getBlockBlobClient(record.key)
+    const props = await blob.getProperties()
+    expect(props.contentType).toBe('application/pdf')
+    expect(props.contentDisposition).toBe(contentDisposition('inline', 'report.pdf'))
+    expect(props.cacheControl).toBeUndefined()
+    expect(Object.keys(props.metadata ?? {}).sort()).toEqual([
+      'sv_created',
+      'sv_name',
+      'sv_sha256',
+      'sv_visibility',
+    ])
+    expect(props.metadata?.['sv_visibility']).toBe('private')
+    expect(props.metadata?.['sv_sha256']).toBe(confirmed.sha256)
+    expect(
+      await service.getContainerClient('files').getBlockBlobClient(stagingKey(record.key)).exists(),
+    ).toBe(false)
+    await expect(disk.url(record.key)).rejects.toThrow(/no public URL/)
+    await expect(files.url('t1', fileId)).rejects.toBeInstanceOf(NotFoundError)
   })
 })
