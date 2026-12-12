@@ -22,8 +22,17 @@
 //     integrity, otherwise the run fails;
 //   - if it is only STAGED (not visible yet), the run skips and prints this build's integrity, so
 //     the maintainer can compare it with the staged tarball before approving.
+//
+// "Version first": a version is only a release once `npx changeset version` has produced it. Two
+// states mean it has not, and both are a SKIP (the release job stays green, nothing is staged),
+// checked before any npm call:
+//   - the version is `0.0.0` or `0.0.0-*`: the placeholder a new add-on holds until its first
+//     `changeset version`. It would otherwise be staged as `latest`, because the only thing below
+//     it on npm is the `0.0.0-reserved.N` name placeholder, so "never move latest backwards"
+//     doesn't catch it;
+//   - `.changeset/` holds pending changeset files: the version on main is not final yet.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -107,11 +116,72 @@ export function compareStable(/** @type {string} */ a, /** @type {string} */ b) 
 }
 
 /**
- * Decide what to do. Pure: takes the registry state as input. Exported for tests.
- * @param {{ version: string, published: readonly string[], latest: string | undefined, staged?: readonly string[] }} input
+ * True for `0.0.0` and any `0.0.0-*` (or `0.0.0+*`): placeholders, never releases. A new
+ * package's package.json holds `0.0.0` until its first `changeset version`, and the npm name is
+ * held by `0.0.0-reserved.N`. Exported for tests.
+ * @param {string} version
+ */
+export function isPlaceholderVersion(version) {
+  const m = SEMVER.exec(version)
+  return m !== null && m[1] === '0' && m[2] === '0' && m[3] === '0'
+}
+
+/**
+ * The changeset files in `.changeset/` that `changeset version` has not consumed yet, sorted. Pure:
+ * takes the folder's top-level file names and its parsed `pre.json` (if any). Exported for tests.
+ * - A changeset is any `*.md` file except `README.md` (the folder's own instructions).
+ * - In changesets' pre-release mode, `changeset version` leaves the files in place and lists their
+ *   ids in `pre.json` `changesets`; those are consumed, not pending. An unreadable or odd
+ *   `pre.json` consumes nothing, so the run skips (fails closed) rather than stage early.
+ * @param {readonly string[]} fileNames top-level file names in `.changeset/` (sub-folders excluded)
+ * @param {unknown} [preState] parsed `.changeset/pre.json`, or undefined when absent
+ * @returns {string[]}
+ */
+export function pendingChangesets(fileNames, preState) {
+  const listed =
+    preState !== null && typeof preState === 'object' && !Array.isArray(preState)
+      ? /** @type {Record<string, unknown>} */ (preState)['changesets']
+      : undefined
+  const consumed = new Set(
+    Array.isArray(listed) ? listed.filter((id) => typeof id === 'string') : [],
+  )
+  return fileNames
+    .filter((n) => /\.md$/i.test(n) && n.toLowerCase() !== 'readme.md')
+    .filter((n) => !consumed.has(n.slice(0, -'.md'.length)))
+    .sort()
+}
+
+/**
+ * Why this version must not be staged yet, from local state alone, or `undefined` if nothing
+ * local blocks it. Pure. Used by `decide` and, before any npm call, by the script itself.
+ * Exported for tests.
+ * @param {{ version: string, pendingChangesets?: readonly string[] }} input
+ * @returns {string | undefined}
+ */
+export function unversionedReason({ version, pendingChangesets: pending = [] }) {
+  if (isPlaceholderVersion(version)) {
+    return `${version} is a placeholder; run \`npx changeset version\` first`
+  }
+  if (pending.length > 0) {
+    const n = pending.length
+    return (
+      `${n} pending changeset${n === 1 ? '' : 's'} in .changeset/ (${pending.join(', ')}): ` +
+      `the version on main is not final; run \`npx changeset version\` first`
+    )
+  }
+  return undefined
+}
+
+/**
+ * Decide what to do. Pure: takes the registry state (and the pending changesets) as input.
+ * Exported for tests.
+ * @param {{ version: string, published: readonly string[], latest: string | undefined, staged?: readonly string[], pendingChangesets?: readonly string[] }} input
  * @returns {{ action: 'skip', reason: string } | { action: 'stage', tag: string }}
  */
-export function decide({ version, published, latest, staged = [] }) {
+export function decide({ version, published, latest, staged = [], pendingChangesets = [] }) {
+  // Version first: a placeholder or a not-yet-versioned main is a skip, never a stage or a failure.
+  const unversioned = unversionedReason({ version, pendingChangesets })
+  if (unversioned) return { action: 'skip', reason: unversioned }
   const tag = distTagFor(version)
   if (published.includes(version)) return { action: 'skip', reason: `${version} is already on npm` }
   if (staged.includes(version)) {
@@ -242,6 +312,31 @@ export function declaresWorkspaces(root, manifest) {
 }
 
 /**
+ * The pending changesets of the repo at `root` (see `pendingChangesets`). No `.changeset/` folder
+ * means none. Only top-level files count: sub-folders (e.g. an archive of consumed changesets)
+ * are ignored. Exported for tests.
+ * @param {string} root
+ * @returns {string[]}
+ */
+export function readPendingChangesets(root) {
+  const dir = join(root, '.changeset')
+  if (!existsSync(dir)) return []
+  const files = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() || entry.isSymbolicLink()) // a linked changeset still counts
+    .map((entry) => entry.name)
+  /** @type {unknown} */
+  let preState
+  if (files.includes('pre.json')) {
+    try {
+      preState = JSON.parse(readFileSync(join(dir, 'pre.json'), 'utf8'))
+    } catch {
+      preState = undefined // unreadable: consume nothing, so the run skips (fails closed)
+    }
+  }
+  return pendingChangesets(files, preState)
+}
+
+/**
  * Read a JSON object file, with the file path in any error.
  * @param {string} file
  * @returns {Record<string, unknown>}
@@ -342,14 +437,16 @@ function publishedIntegrity(/** @type {ReleaseTarget} */ { name, version }, cwd 
  * resolveConflict.
  * @param {ReleaseTarget} target
  * @param {string} cwd
+ * @param {readonly string[]} pending pending changesets (normally none here: main checks first)
  * @returns {StageOutcome}
  */
-function stageOne(target, cwd) {
+function stageOne(target, cwd, pending) {
   const { name, version } = target
   const decision = decide({
     version,
     ...registryState(name, cwd),
     staged: stagedState(name, cwd),
+    pendingChangesets: pending,
   })
   if (decision.action === 'skip') return { status: 'skipped', detail: decision.reason }
   process.stdout.write(`staging ${name}@${version} with tag "${decision.tag}"\n`)
@@ -381,7 +478,12 @@ function main() {
     process.stdout.write(`${String(root['name'])} is private, nothing to publish.\n`)
     return
   }
-  const outcome = stageOne(target, repoRoot)
+  // Checked before any npm call, so an unversioned main skips even when the registry is down.
+  const pending = readPendingChangesets(repoRoot)
+  const unversioned = unversionedReason({ version: target.version, pendingChangesets: pending })
+  const outcome = unversioned
+    ? /** @type {StageOutcome} */ ({ status: 'skipped', detail: unversioned })
+    : stageOne(target, repoRoot, pending)
   const label = outcome.status === 'skipped' ? 'skip' : outcome.status
   process.stdout.write(`${label}: ${target.name}@${target.version}: ${outcome.detail}\n`)
   if (outcome.status === 'failed') process.exitCode = outcome.code

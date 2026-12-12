@@ -11,7 +11,9 @@
 #      version ONLY if it's neither on npm nor already staged (idempotent). Every repo publishes
 #      exactly one package, from its root. The dist-tag comes from the version: x.y.z → latest,
 #      x.y.z-next.N → latest too (decision #131: before 1.0 every approved release is the default),
-#      x.y.z-canary.N → canary. `latest` never moves backwards.
+#      x.y.z-canary.N → canary. `latest` never moves backwards. Version first: a `0.0.0` /
+#      `0.0.0-*` placeholder (a new add-on before its first `changeset version`) or a main with
+#      pending changesets in `.changeset/` is a green skip, never a stage.
 #   3. If npm answers 409 (the version already exists), that is a skip, not a failure, but only
 #      after the published tarball's integrity matches this build; a staged-only version is skipped
 #      and this build's integrity is printed for the approver to compare (hub docs/18 §8, security
