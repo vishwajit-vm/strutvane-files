@@ -1,5 +1,22 @@
 # NEXT.md: `v2/files` (`@strutvane/files`)
 
+## 2026-12-12: framework 0.4 (`release/0.1.0`, PR #5)
+
+- `@strutvane/framework` dev `0.4.2` (npm `latest`), peer and `strutvane.compat` `^0.4.0` (the 0.4 CLI
+  refuses add-ons that still declare `^0.3.0`). CHANGELOG 0.1.0 and CLAUDE.md say so. No source or test
+  change was needed: the package uses only `/contracts` and `/core`, and none of the 0.3/0.4 changes
+  (cache, queues, mail, relations from the model, pivot writes) touch those APIs.
+- Synced from strutvane-tooling `origin/main` 5c2946e: `.npmrc` (`min-release-age-exclude` for
+  `strutvane`/`create-strutvane`, `prefer-online`), `ci.yml` (new `integration` job: GitHub CI now runs
+  `npm run test:integration` against real servers on Linux), `release.yml`, `publish-if-new.mjs`.
+- Version stays `0.1.0` (already versioned; no pending changeset). Lockfile resolves only from the npm
+  registry; `npm audit --omit=dev --audit-level=high`: 0 vulnerabilities.
+- `npm ci` then `npm run ci` 3x in a row, all exit 0: 16 files, 298 tests, coverage 97.27 / 91.42 /
+  95.9 / 98.53. `check-code-rules`, `check-deps`, `check-package` (50 files) pass.
+- Integration suite not run locally: Docker Desktop was not running (no engine pipe). The new CI job
+  runs it on the PR.
+- Still not merged: the lead merges once the npm trusted publisher and `RELEASE_ENABLED` are set up.
+
 ## 2026-12-06: framework 0.3 (plan item 0.4-6, decision #141)
 
 - `@strutvane/framework` dev `0.3.1` (npm `latest`), peer and `strutvane.compat` `^0.3.0`. No source

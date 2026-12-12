@@ -98,11 +98,11 @@
       "storage",
       "uploads"
     ],
-    "compat": "^0.3.0",
+    "compat": "^0.4.0",
     "docs": "https://github.com/vishwajit-vm/strutvane-files#readme"
   },
   "peerDependencies": {
-    "@strutvane/framework": "^0.3.0",
+    "@strutvane/framework": "^0.4.0",
     "@aws-sdk/client-s3": "^3.1100.0",
     "@aws-sdk/s3-request-presigner": "^3.1100.0",
     "@azure/identity": "^4.10.0",
@@ -133,7 +133,7 @@
     "@azure/storage-blob": "12.34.0",
     "@biomejs/biome": "2.6.7",
     "@changesets/cli": "3.0.3",
-    "@strutvane/framework": "0.3.1",
+    "@strutvane/framework": "0.4.2",
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "5.1.0",
