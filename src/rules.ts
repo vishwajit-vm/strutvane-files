@@ -4,6 +4,7 @@
  *
  * @module
  */
+import { createHash } from 'node:crypto'
 import { type ByteSize, parseSize } from './size.ts'
 
 /** Image-specific rules. */
@@ -137,6 +138,63 @@ export function resolveRules(rules: FileRules = {}): ResolvedRules {
   })
   RESOLVED.add(resolved)
   return resolved
+}
+
+/** Sorted keys and no `undefined` values, so equal rules always serialise to the same text. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    for (const [key, v] of entries) if (v !== undefined) out[key] = canonical(v)
+    return out
+  }
+  return value
+}
+
+/**
+ * A stable fingerprint (lowercase hex SHA-256) of the rules a file was checked against.
+ *
+ * Why: a file is uploaded for one field and attached to a record later. The fingerprint is stored
+ * with the file, and the file manager's `commit` only attaches it to a field whose rules have the
+ * same fingerprint, so a file checked against a permissive endpoint (say any type, 1 GB) can
+ * never end up in a stricter field (`image/*`, 2 MB). Equal rules give equal fingerprints
+ * regardless of key order, `accept` order or letter case in `accept`.
+ *
+ * @example
+ * rulesFingerprint({ accept: ['image/*'], maxSize: '2MB' }) ===
+ *   rulesFingerprint({ maxSize: 2 * 1024 * 1024, accept: ['IMAGE/*'] }) // true
+ */
+export function rulesFingerprint(rules: FileRules | ResolvedRules | undefined): string {
+  const resolved = ensureResolved(rules)
+  const normal = {
+    ...resolved,
+    accept: [...new Set(resolved.accept.map((a) => a.toLowerCase()))].sort(),
+  }
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(normal)))
+    .digest('hex')
+}
+
+/** Rules as JSON text, for storing them with a file (see {@link parseStoredRules}). */
+export function serializeRules(rules: ResolvedRules): string {
+  return JSON.stringify(canonical(rules))
+}
+
+/**
+ * Read rules stored with {@link serializeRules}. The text is resolved again (so impossible rules
+ * are refused) and must match the stored `fingerprint`; anything else gives `undefined`, and the
+ * caller then refuses the operation (fail closed) instead of guessing rules.
+ */
+export function parseStoredRules(text: string, fingerprint: string): ResolvedRules | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
+    const resolved = resolveRules(parsed as FileRules)
+    return rulesFingerprint(resolved) === fingerprint ? resolved : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Resolve multi-file count limits. */

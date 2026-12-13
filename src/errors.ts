@@ -20,7 +20,7 @@ import {
   StrutvaneError,
   type StrutvaneErrorOptions,
   ValidationError,
-} from '@strutvane/core'
+} from '@strutvane/framework/core'
 
 /** Issue codes for per-file validation problems (keys under `validation.` in the catalog). */
 export const FILE_ISSUE_CODES: readonly FileIssueCode[] = [
@@ -31,6 +31,7 @@ export const FILE_ISSUE_CODES: readonly FileIssueCode[] = [
   'file_corrupt',
   'image_dimensions_invalid',
   'too_many_files',
+  'file_rules_mismatch',
   'required',
 ]
 
@@ -43,6 +44,7 @@ export type FileIssueCode =
   | 'file_corrupt'
   | 'image_dimensions_invalid'
   | 'too_many_files'
+  | 'file_rules_mismatch'
   | 'required'
 
 /** A per-file validation problem. */
@@ -85,7 +87,7 @@ export class StorageUnavailableError extends StrutvaneError {
     disk: string,
     options: OperationOptions & { readonly retryAfterSeconds?: number } = {},
   ) {
-    super('STORAGE_UNAVAILABLE', {
+    super('storage_unavailable', {
       status: 503,
       ...causeOf(options),
       headers: retryAfter(options.retryAfterSeconds ?? 5),
@@ -97,7 +99,7 @@ export class StorageUnavailableError extends StrutvaneError {
 /** The virus scanner could not be reached or did not answer. 503 (the fail-closed default). */
 export class ScanUnavailableError extends StrutvaneError {
   constructor(options: OperationOptions & { readonly retryAfterSeconds?: number } = {}) {
-    super('SCAN_UNAVAILABLE', {
+    super('scan_unavailable', {
       status: 503,
       ...causeOf(options),
       headers: retryAfter(options.retryAfterSeconds ?? 30),
@@ -113,21 +115,31 @@ export class ScanUnavailableError extends StrutvaneError {
 export class FileInfectedError extends StrutvaneError {
   readonly signature: string
   constructor(signature: string, options: OperationOptions = {}) {
-    super('FILE_INFECTED', { status: 422, ...causeOf(options) })
+    super('file_infected', { status: 422, ...causeOf(options) })
     this.signature = signature
   }
 }
 
-/** Accepting the file would exceed the tenant's storage quota. 422. */
+/**
+ * Accepting the file would exceed a storage quota. 422. `scope` says which one: the tenant's
+ * (default) or the uploading user's (`owner`).
+ */
 export class QuotaExceededError extends StrutvaneError {
   constructor(params: {
     readonly limit: number
     readonly used: number
     readonly requested: number
+    readonly scope?: 'tenant' | 'owner'
   }) {
-    super('QUOTA_EXCEEDED', {
+    super('quota_exceeded', {
       status: 422,
-      params: { ...params, available: Math.max(0, params.limit - params.used) },
+      params: {
+        limit: params.limit,
+        used: params.used,
+        requested: params.requested,
+        available: Math.max(0, params.limit - params.used),
+        scope: params.scope ?? 'tenant',
+      },
     })
   }
 }
@@ -135,7 +147,7 @@ export class QuotaExceededError extends StrutvaneError {
 /** A direct upload was confirmed, but the object never arrived (or arrived partially). 400. */
 export class UploadIncompleteError extends StrutvaneError {
   constructor(options: OperationOptions = {}) {
-    super('UPLOAD_INCOMPLETE', { status: 400, ...causeOf(options) })
+    super('upload_incomplete', { status: 400, ...causeOf(options) })
   }
 }
 
@@ -148,11 +160,11 @@ export class UploadIncompleteError extends StrutvaneError {
 export class FileRejectedError extends StrutvaneError {
   constructor(
     code:
-      | 'FILE_TOO_LARGE'
-      | 'FILE_TYPE_NOT_ALLOWED'
-      | 'FILE_EMPTY'
-      | 'FILE_CORRUPT'
-      | 'IMAGE_DIMENSIONS_INVALID',
+      | 'file_too_large'
+      | 'file_type_not_allowed'
+      | 'file_empty'
+      | 'file_corrupt'
+      | 'image_dimensions_invalid',
     params?: ErrorParams,
   ) {
     super(code, { status: 422, ...(params ? { params } : {}) })

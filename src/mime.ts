@@ -143,6 +143,34 @@ export const ACTIVE_CONTENT: ReadonlySet<string> = new Set([
   'text/xml',
 ])
 
+/**
+ * Types that may be shown inline in a browser (`Content-Disposition: inline`): raster images the
+ * browser renders as pixels, PDFs (shown in the browser's own viewer) and plain audio/video.
+ * Everything else, including text, office documents, archives and every type in
+ * {@link ACTIVE_CONTENT}, is always stored and served with `Content-Disposition: attachment`, so
+ * the browser downloads it instead of interpreting it in your origin.
+ */
+export const SAFE_INLINE_TYPES: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+  'application/pdf',
+  'audio/mpeg',
+  'audio/ogg',
+  'audio/wav',
+  'audio/flac',
+  'video/mp4',
+  'video/webm',
+])
+
+/** Whether a type may be served inline (see {@link SAFE_INLINE_TYPES}). Parameters are ignored. */
+export function isSafeInline(mime: string): boolean {
+  return SAFE_INLINE_TYPES.has(baseMime(mime))
+}
+
 /** Executable and macro-capable containers, rejected by `image/*`-style lists by construction. */
 export const EXECUTABLE_CONTENT: ReadonlySet<string> = new Set([
   'application/x-msdownload',

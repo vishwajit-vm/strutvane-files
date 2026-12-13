@@ -21,11 +21,15 @@ export {
   type FilesPutOptions,
   type FilesTemporaryUrlOptions,
   isPresigning,
+  isResumable,
   isSpoolAware,
+  type MultipartObjectOptions,
   type PresigningDisk,
   type PresignUploadOptions,
   putSpooled,
+  type ResumableDisk,
   type SpoolAwareDisk,
+  type UploadedPart,
 } from './disk.ts'
 export {
   FILE_ISSUE_CODES,
@@ -76,7 +80,9 @@ export {
   isSafeKey,
   joinKey,
   MAX_KEY_LENGTH,
+  STAGING_PREFIX,
   sanitizeFileName,
+  stagingKey,
   tenantPrefix,
 } from './keys.ts'
 export {
@@ -92,6 +98,11 @@ export {
   type FileEventType,
   type FileManager,
   type FileManagerOptions,
+  type PresignedPart,
+  type PresignPartsInput,
+  type ResumableOptions,
+  type ResumableStatus,
+  type ResumableUpload,
   type StoreInput,
 } from './manager.ts'
 export { FILES_MESSAGES_EN } from './messages.ts'
@@ -101,20 +112,30 @@ export {
   detectMime,
   EXECUTABLE_CONTENT,
   extensionFor,
+  isSafeInline,
   mimeMatches,
   RASTER_IMAGE_TYPES,
+  SAFE_INLINE_TYPES,
   SNIFF_BYTES,
 } from './mime.ts'
 export {
+  assertOwnerId,
+  createOwnerQuotaGuard,
   createQuotaGuard,
   GLOBAL_QUOTA_KEY,
+  MAX_OWNER_ID_LENGTH,
+  MemoryOwnerQuotaCounter,
   MemoryQuotaCounter,
+  type OwnerQuotaCounter,
+  type OwnerQuotaGuard,
+  type OwnerQuotaOptions,
   type QuotaCounter,
   type QuotaGuard,
   type QuotaOptions,
 } from './quota.ts'
 export {
   type AttachmentFilter,
+  type DuplicateQuery,
   FILE_STATUSES,
   type FileAttachment,
   type FileRecord,
@@ -122,6 +143,7 @@ export {
   type FileRecordStore,
   type FileStatus,
   MemoryFileStore,
+  type ResumableSession,
   type StaleQuery,
 } from './records.ts'
 export {
@@ -138,9 +160,12 @@ export {
   type FileRules,
   type FilesRules,
   type ImageRules,
+  parseStoredRules,
   type ResolvedRules,
   resolveCount,
   resolveRules,
+  rulesFingerprint,
+  serializeRules,
 } from './rules.ts'
 export {
   type ScanFailurePolicy,

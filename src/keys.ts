@@ -11,7 +11,7 @@
  *
  * @module
  */
-import { NotFoundError, uuidv7 } from '@strutvane/core'
+import { NotFoundError, uuidv7 } from '@strutvane/framework/core'
 import { UnsafeKeyError } from './errors.ts'
 import { extensionFor } from './mime.ts'
 
@@ -100,6 +100,29 @@ export function generateFileKey(options: GenerateKeyOptions): string {
   const ext = options.contentType ? extensionFor(options.contentType) : undefined
   const id = (options.id ?? uuidv7)()
   return joinKey(`${tenantPrefix(options.tenantId)}${options.resource}`, ext ? `${id}.${ext}` : id)
+}
+
+/** The prefix under which direct uploads land before they are confirmed (see {@link stagingKey}). */
+export const STAGING_PREFIX = 'staging/'
+
+/**
+ * Where a direct (presigned or resumable) upload for `key` lands before it is confirmed:
+ * `staging/<key>`.
+ *
+ * Why a separate key: the browser writes the staging object itself, so its bytes, headers and
+ * metadata are whatever the client sent. The file manager reads it, checks it, and then writes
+ * the final object at `key` from the checked bytes with headers and metadata it sets itself. The
+ * final key is therefore only ever written by the server, and nothing a client uploads is
+ * reachable under the public file layout before it has passed every check. Point a bucket
+ * lifecycle rule at `staging/` (for example: expire after 1 day) to remove leftovers, and never
+ * expose `staging/` through a CDN or a public bucket policy.
+ *
+ * @example
+ * stagingKey('tenants/t1/invoices/0190.pdf') // 'staging/tenants/t1/invoices/0190.pdf'
+ */
+export function stagingKey(key: string): string {
+  assertSafeKey(key)
+  return joinKey(STAGING_PREFIX.slice(0, -1), key)
 }
 
 /**

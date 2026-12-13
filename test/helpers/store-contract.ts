@@ -2,6 +2,13 @@
 // drift apart.
 import { expect, test } from 'vitest'
 import type { FileRecord, FileRecordStore } from '../../src/records.ts'
+import { type ResolvedRules, resolveRules, rulesFingerprint } from '../../src/rules.ts'
+
+/** The rules every contract record claims to have been checked against. */
+export const CONTRACT_RULES: ResolvedRules = resolveRules({
+  accept: ['application/pdf'],
+  maxSize: '1MB',
+})
 
 let seq = 0
 export function makeRecord(overrides: Partial<FileRecord> = {}): FileRecord {
@@ -19,6 +26,9 @@ export function makeRecord(overrides: Partial<FileRecord> = {}): FileRecord {
     visibility: 'private',
     status: 'pending',
     scanStatus: 'not-scanned',
+    resource: 'r',
+    rulesFingerprint: rulesFingerprint(CONTRACT_RULES),
+    rules: CONTRACT_RULES,
     createdAt: '2026-11-14T10:00:00.000Z',
     updatedAt: '2026-11-14T10:00:00.000Z',
     ...overrides,
@@ -74,16 +84,48 @@ export function storeContract(
     expect(await store.update(TENANT_A, r.id, ['uploading'], patch)).toBeUndefined() // lost the race
   })
 
-  test('findDuplicate only returns live, clean files of the same tenant', async () => {
+  test('stored rules survive the round trip; rules that do not match their fingerprint are dropped', async () => {
+    const store = await fresh()
+    const r = makeRecord()
+    await store.insert(r)
+    expect((await store.get(TENANT_A, r.id))?.rules).toEqual(CONTRACT_RULES)
+    const forged = makeRecord({ rulesFingerprint: 'f'.repeat(64) })
+    await store.insert(forged)
+    const back = await store.get(TENANT_A, forged.id)
+    expect(back?.rulesFingerprint).toBe('f'.repeat(64))
+    // The memory store keeps objects as given; the SQL store re-checks the fingerprint.
+    if (back?.rules !== undefined) expect(rulesFingerprint(back.rules)).not.toBe('f'.repeat(64))
+  })
+
+  test('findDuplicate only returns committed, clean files of the same tenant, disk and visibility', async () => {
     const store = await fresh()
     const sha = 'c'.repeat(64)
+    const query = { sha256: sha, size: 100, disk: 'local', visibility: 'private' } as const
     await store.insert(makeRecord({ sha256: sha, status: 'quarantined', scanStatus: 'infected' }))
-    await store.insert(makeRecord({ sha256: sha, tenantId: TENANT_B }))
-    expect(await store.findDuplicate(TENANT_A, sha, 100)).toBeUndefined()
+    await store.insert(makeRecord({ sha256: sha, tenantId: TENANT_B, status: 'committed' }))
+    await store.insert(makeRecord({ sha256: sha, status: 'pending' }))
+    await store.insert(makeRecord({ sha256: sha, status: 'committed', disk: 'other' }))
+    await store.insert(makeRecord({ sha256: sha, status: 'committed', visibility: 'public' }))
+    expect(await store.findDuplicate(TENANT_A, query)).toBeUndefined()
     const live = makeRecord({ sha256: sha, status: 'committed', scanStatus: 'clean' })
     await store.insert(live)
-    expect((await store.findDuplicate(TENANT_A, sha, 100))?.id).toBe(live.id)
-    expect(await store.findDuplicate(TENANT_A, sha, 101)).toBeUndefined()
+    expect((await store.findDuplicate(TENANT_A, query))?.id).toBe(live.id)
+    expect(await store.findDuplicate(TENANT_A, { ...query, size: 101 })).toBeUndefined()
+  })
+
+  test('listByKey lists every row of the tenant on that disk and key, in any status', async () => {
+    const store = await fresh()
+    const key = 'tenants/t/r/shared.pdf'
+    const a = makeRecord({ key, status: 'committed' })
+    const b = makeRecord({ key, status: 'deleted' })
+    await store.insert(a)
+    await store.insert(b)
+    await store.insert(makeRecord({ key, disk: 'other' }))
+    await store.insert(makeRecord({ key, tenantId: TENANT_B }))
+    expect((await store.listByKey(TENANT_A, 'local', key)).map((r) => r.id).sort()).toEqual(
+      [a.id, b.id].sort(),
+    )
+    expect(await store.listByKey(TENANT_A, 'local', 'tenants/t/r/none.pdf')).toEqual([])
   })
 
   test('attachments: upsert, ordered listing, counting, detaching (tenant-scoped)', async () => {

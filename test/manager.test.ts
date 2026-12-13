@@ -1,8 +1,8 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Logger } from '@strutvane/contracts'
-import { createTestClock, NotFoundError, ValidationError } from '@strutvane/core'
+import type { Logger } from '@strutvane/framework/contracts'
+import { createTestClock, NotFoundError, ValidationError } from '@strutvane/framework/core'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
@@ -15,12 +15,14 @@ import {
 import { createFileManager, type FileEvent, type FileManagerOptions } from '../src/manager.ts'
 import { createQuotaGuard, MemoryQuotaCounter } from '../src/quota.ts'
 import { MemoryFileStore } from '../src/records.ts'
+import { resolveRules } from '../src/rules.ts'
 import type { ScanVerdict, VirusScanner } from '../src/scan.ts'
 import { spool } from '../src/spool.ts'
 import { containsAscii, EXE, EXIF_MARKER, jpegWithGps, PDF, png, SVG } from './helpers/fixtures.ts'
 import { MemoryDisk, PresigningMemoryDisk, readAll } from './helpers/memory-disk.ts'
 
 const PDF_RULES = { accept: ['application/pdf'], maxSize: '1KB' } as const
+const PDF_RULES_RESOLVED = resolveRules(PDF_RULES)
 
 function scanner(verdict: () => Promise<ScanVerdict>): VirusScanner & { calls: number } {
   const s = {
@@ -370,27 +372,21 @@ describe('commit, replace, detach (attachments + reference counting)', () => {
     ).rejects.toBeInstanceOf(NotFoundError)
   })
 
-  test('detaching the last reference marks the file deleted; shared files survive', async () => {
+  test('detaching the last reference marks the file deleted; a committed file stays in its field', async () => {
     const { files } = setup()
     const f = await files.store({ body: PDF, tenantId: 't1', resource: 'docs' })
-    await files.commit({
-      tenantId: 't1',
-      resource: 'docs',
-      recordId: '1',
-      field: 'f',
-      fileIds: [f.id],
-    })
-    await files.commit({
-      tenantId: 't1',
-      resource: 'docs',
-      recordId: '2',
-      field: 'f',
-      fileIds: [f.id],
-    })
-    expect(await files.detach({ tenantId: 't1', resource: 'docs', recordId: '1' })).toEqual([])
+    const target = { tenantId: 't1', resource: 'docs', recordId: '1', field: 'f' }
+    await files.commit({ ...target, fileIds: [f.id] })
+    // Committing it again into the same field is an idempotent retry...
+    expect((await files.commit({ ...target, fileIds: [f.id] })).map((r) => r.id)).toEqual([f.id])
+    // ...but it cannot be committed into another record: that would move it out of its owner's hands.
+    await expect(
+      files.commit({ ...target, recordId: '2', fileIds: [f.id] }),
+    ).rejects.toBeInstanceOf(NotFoundError)
+    expect(await files.detach({ tenantId: 't1', resource: 'docs', recordId: '2' })).toEqual([])
     expect((await files.get('t1', f.id)).status).toBe('committed')
     expect(
-      await files.detach({ tenantId: 't1', resource: 'docs', recordId: '2', field: 'f' }),
+      await files.detach({ tenantId: 't1', resource: 'docs', recordId: '1', field: 'f' }),
     ).toEqual([f.id])
     const deleted = await files.get('t1', f.id)
     expect(deleted.status).toBe('deleted')
@@ -455,15 +451,122 @@ describe('downloads: tenant isolation and signed URLs', () => {
   })
 })
 
-describe('dedupe', () => {
-  test('identical content of the same tenant is stored once', async () => {
+describe('dedupe: bytes are shared, records never are', () => {
+  async function committedPdf(
+    files: ReturnType<typeof setup>['files'],
+    tenantId: string,
+    ownerId: string,
+    clientName: string,
+  ) {
+    const f = await files.store({ body: PDF, tenantId, resource: 'r', ownerId, clientName })
+    await files.commit({
+      tenantId,
+      resource: 'r',
+      recordId: f.id,
+      field: 'f',
+      fileIds: [f.id],
+      ownerId,
+    })
+    return f
+  }
+
+  test("a second user's identical upload gets its own record, name, owner and quota charge", async () => {
+    const { files, disk, counter } = setup({ dedupe: true })
+    const a = await committedPdf(files, 't1', 'alice', 'alice-salary.pdf')
+    const b = await files.store({
+      body: PDF,
+      tenantId: 't1',
+      resource: 'r',
+      ownerId: 'bob',
+      clientName: 'bob.pdf',
+    })
+    expect(b.id).not.toBe(a.id)
+    expect(b).toMatchObject({ ownerId: 'bob', originalName: 'bob.pdf', status: 'pending' })
+    expect(b.key).toBe(a.key) // the bytes are stored once...
+    expect(disk.objects.size).toBe(1)
+    expect(await counter.usage('t1')).toBe(2 * PDF.length) // ...but both uploads are charged
+    // Bob never sees Alice's record: his file id is his own, and hers stays bound to her.
+    await expect(
+      files.commit({
+        tenantId: 't1',
+        resource: 'r',
+        recordId: 'x',
+        field: 'f',
+        fileIds: [a.id],
+        ownerId: 'bob',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundError)
+    const other = await files.store({ body: PDF, tenantId: 't2', resource: 'r' })
+    expect(other.key).not.toBe(a.key) // never across tenants
+  })
+
+  test('shared bytes are deleted only with the last record; quota is released per record', async () => {
+    const { files, disk, counter, clock } = setup({ dedupe: true })
+    const a = await committedPdf(files, 't1', 'alice', 'a.pdf')
+    const b = await files.store({ body: PDF, tenantId: 't1', resource: 'r', ownerId: 'bob' })
+    expect(b.key).toBe(a.key)
+    await files.detach({ tenantId: 't1', resource: 'r', recordId: a.id })
+    clock.advance(31 * 24 * 3_600_000) // Alice's file is purged; Bob's pending file expires too
+    expect(await files.cleanup()).toEqual({ removed: 2, failed: 0 })
+    expect(disk.objects.size).toBe(0)
+    expect(await counter.usage('t1')).toBe(0)
+    const c = await committedPdf(files, 't1', 'carol', 'c.pdf')
+    const d = await files.store({ body: PDF, tenantId: 't1', resource: 'r', ownerId: 'dan' })
+    await files.detach({ tenantId: 't1', resource: 'r', recordId: c.id })
+    clock.advance(31 * 24 * 3_600_000)
+    await files.commit({
+      tenantId: 't1',
+      resource: 'r',
+      recordId: d.id,
+      field: 'f',
+      fileIds: [d.id],
+      ownerId: 'dan',
+    })
+    expect(await files.cleanup()).toEqual({ removed: 1, failed: 0 }) // Carol's record only
+    expect(disk.objects.has(d.key)).toBe(true) // Dan still uses the bytes
+    const { stream } = await files.open('t1', d.id)
+    expect(await readAll(stream)).toEqual(PDF)
+  })
+
+  test('the original was purged meanwhile: the new upload writes the bytes itself', async () => {
     const { files, disk } = setup({ dedupe: true })
-    const a = await files.store({ body: PDF, tenantId: 't1', resource: 'r' })
-    const b = await files.store({ body: PDF, tenantId: 't1', resource: 'r' })
-    const c = await files.store({ body: PDF, tenantId: 't2', resource: 'r' })
-    expect(b.id).toBe(a.id)
-    expect(c.id).not.toBe(a.id)
+    const a = await committedPdf(files, 't1', 'alice', 'a.pdf')
+    disk.objects.delete(a.key) // bytes gone, row still there (a purge in progress)
+    const b = await files.store({ body: PDF, tenantId: 't1', resource: 'r', ownerId: 'bob' })
+    expect(await readAll(await disk.get(b.key))).toEqual(PDF)
+  })
+
+  test('a failed dedupe upload never deletes the shared bytes', async () => {
+    const { files, disk, store } = setup({ dedupe: true })
+    const a = await committedPdf(files, 't1', 'alice', 'a.pdf')
+    vi.spyOn(store, 'update').mockRejectedValueOnce(new Error('db down'))
+    await expect(
+      files.store({ body: PDF, tenantId: 't1', resource: 'r', ownerId: 'bob' }),
+    ).rejects.toThrow('db down')
+    expect(disk.objects.has(a.key)).toBe(true)
+  })
+
+  test('public files and other disks are never deduplicated', async () => {
+    const { files, disk } = setup({ dedupe: true })
+    const a = await committedPdf(files, 't1', 'alice', 'a.pdf')
+    const pub = await files.store({
+      body: PDF,
+      tenantId: 't1',
+      resource: 'r',
+      visibility: 'public',
+    })
+    expect(pub.key).not.toBe(a.key)
     expect(disk.objects.size).toBe(2)
+  })
+
+  test('malware found in shared bytes quarantines every record that uses them', async () => {
+    const { files, events } = setup({ dedupe: true })
+    const a = await committedPdf(files, 't1', 'alice', 'a.pdf')
+    const b = await files.store({ body: PDF, tenantId: 't1', resource: 'r', ownerId: 'bob' })
+    await files.markScanned('t1', b.id, { status: 'infected', signature: 'S' })
+    expect((await files.get('t1', a.id)).status).toBe('quarantined')
+    expect((await files.get('t1', b.id)).status).toBe('quarantined')
+    expect(events.filter((e) => e.type === 'files.infected')).toHaveLength(2)
   })
 })
 
@@ -498,13 +601,60 @@ describe('direct (presigned) uploads with confirm', () => {
     })
     expect(confirmed.sha256).toMatch(/^[0-9a-f]{64}$/)
     expect((await files.confirmDirectUpload({ tenantId: 't1', fileId })).id).toBe(fileId) // idempotent
+    expect(disk.objects.has(key)).toBe(false) // the staging object is gone
+    expect(disk.objects.get(confirmed.key)?.bytes).toEqual(PDF)
     await files.commit({
       tenantId: 't1',
       resource: 'docs',
       recordId: '1',
       field: 'f',
       fileIds: [fileId],
+      rules: PDF_RULES,
     })
+  })
+
+  test('the client uploads to a staging key, never to the final key', async () => {
+    const { files, disk } = setup()
+    const { fileId } = await files.createDirectUpload(declared)
+    const record = await files.get('t1', fileId)
+    expect(disk.presigned[0]?.key).toBe(`staging/${record.key}`)
+    // Writing the final key directly does not count as an upload.
+    await disk.simulateUpload(record.key, PDF, 'application/pdf')
+    await expect(files.confirmDirectUpload({ tenantId: 't1', fileId })).rejects.toBeInstanceOf(
+      UploadIncompleteError,
+    )
+  })
+
+  test('confirm checks the stored rules; other rules from the caller are refused (422)', async () => {
+    const { files, disk } = setup()
+    const { fileId } = await files.createDirectUpload(declared)
+    await disk.simulateUpload(disk.presigned[0]?.key ?? '', PDF, 'application/pdf')
+    const error = await files
+      .confirmDirectUpload({ tenantId: 't1', fileId, rules: { accept: ['*/*'], maxSize: '1GB' } })
+      .catch((e: unknown) => e)
+    expect((error as ValidationError).issues[0]?.code).toBe('file_rules_mismatch')
+    // Without rules, the stored ones apply: 1 KB max, PDF only.
+    expect((await files.confirmDirectUpload({ tenantId: 't1', fileId })).status).toBe('pending')
+  })
+
+  test('an upload whose stored rules are missing or altered cannot be confirmed', async () => {
+    const { files, disk, store } = setup()
+    const { fileId } = await files.createDirectUpload(declared)
+    await disk.simulateUpload(disk.presigned[0]?.key ?? '', PDF, 'application/pdf')
+    const row = await store.get('t1', fileId)
+    if (!row) throw new Error('row missing')
+    vi.spyOn(store, 'get').mockResolvedValueOnce({
+      ...row,
+      rules: { ...(row.rules ?? PDF_RULES_RESOLVED), maxSize: 1_000_000_000 },
+    })
+    await expect(files.confirmDirectUpload({ tenantId: 't1', fileId })).rejects.toBeInstanceOf(
+      NotFoundError,
+    )
+    const { rules: _dropped, ...withoutRules } = row
+    vi.spyOn(store, 'get').mockResolvedValueOnce(withoutRules)
+    await expect(files.confirmDirectUpload({ tenantId: 't1', fileId })).rejects.toBeInstanceOf(
+      NotFoundError,
+    )
   })
 
   test('declared size or type outside the rules is refused before presigning', async () => {
@@ -593,7 +743,7 @@ describe('direct (presigned) uploads with confirm', () => {
     const key = disk.presigned[0]?.key ?? ''
     await disk.simulateUpload(key, photo, 'image/jpeg')
     const record = await files.confirmDirectUpload({ tenantId: 't1', fileId })
-    const stored = await readAll(await disk.get(key))
+    const stored = await readAll(await disk.get(record.key))
     expect(containsAscii(stored, EXIF_MARKER)).toBe(false)
     expect(record.size).toBe(stored.length)
     expect(await counter.usage('t1')).toBe(stored.length)

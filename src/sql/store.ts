@@ -1,5 +1,6 @@
 /**
- * A {@link FileRecordStore} on PostgreSQL or SQLite, plus an atomic SQL quota counter.
+ * A {@link FileRecordStore} on PostgreSQL or SQLite, plus atomic SQL quota counters (per tenant
+ * and per user).
  *
  * - Every query is parameterised and tenant-scoped (`tenant_id IS NOT DISTINCT FROM ?`), on
  *   top of RLS when the migration enabled it.
@@ -10,9 +11,10 @@
  *
  * @module
  */
-import type { QuotaCounter } from '../quota.ts'
+import type { OwnerQuotaCounter, QuotaCounter } from '../quota.ts'
 import type {
   AttachmentFilter,
+  DuplicateQuery,
   FileAttachment,
   FileRecord,
   FileRecordPatch,
@@ -20,6 +22,7 @@ import type {
   FileStatus,
   StaleQuery,
 } from '../records.ts'
+import { parseStoredRules, serializeRules } from '../rules.ts'
 import {
   quoteIdent,
   type SqlClient,
@@ -54,6 +57,11 @@ const iso = (value: unknown): string =>
 const num = (value: unknown): number => (typeof value === 'number' ? value : Number(value))
 
 function toRecord(row: Record<string, unknown>): FileRecord {
+  const rulesFingerprint = String(row['rules_fingerprint'] ?? '')
+  // Stored rules are only trusted when they still match their fingerprint; otherwise the record
+  // has none, and confirming it fails closed.
+  const rules =
+    typeof row['rules'] === 'string' ? parseStoredRules(row['rules'], rulesFingerprint) : undefined
   return {
     id: String(row['id']),
     tenantId:
@@ -76,6 +84,15 @@ function toRecord(row: Record<string, unknown>): FileRecord {
     ...(row['deleted_at'] === null || row['deleted_at'] === undefined
       ? {}
       : { deletedAt: iso(row['deleted_at']) }),
+    ...(row['owner_id'] === null || row['owner_id'] === undefined
+      ? {}
+      : { ownerId: String(row['owner_id']) }),
+    ...(row['upload_id'] === null || row['upload_id'] === undefined
+      ? {}
+      : { upload: { id: String(row['upload_id']), partSize: num(row['upload_part_size']) } }),
+    resource: String(row['resource'] ?? ''),
+    rulesFingerprint,
+    ...(rules === undefined ? {} : { rules }),
   }
 }
 
@@ -121,8 +138,8 @@ export class SqlFileStore implements FileRecordStore {
 
   async insert(r: FileRecord): Promise<void> {
     await this.#query(
-      `INSERT INTO ${this.#files} (id, tenant_id, disk, key, size, content_type, sha256, original_name, visibility, status, scan_status, width, height, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO ${this.#files} (id, tenant_id, disk, key, size, content_type, sha256, original_name, visibility, status, scan_status, width, height, created_at, updated_at, deleted_at, owner_id, upload_id, upload_part_size, resource, rules_fingerprint, rules)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         r.id,
         r.tenantId,
@@ -140,6 +157,12 @@ export class SqlFileStore implements FileRecordStore {
         r.createdAt,
         r.updatedAt,
         r.deletedAt ?? null,
+        r.ownerId ?? null,
+        r.upload?.id ?? null,
+        r.upload?.partSize ?? null,
+        r.resource,
+        r.rulesFingerprint,
+        r.rules === undefined ? null : serializeRules(r.rules),
       ],
     )
   }
@@ -177,17 +200,28 @@ export class SqlFileStore implements FileRecordStore {
 
   async findDuplicate(
     tenantId: string | null,
-    sha256: string,
-    size: number,
+    query: DuplicateQuery,
   ): Promise<FileRecord | undefined> {
     const { rows } = await this.#query(
       `SELECT * FROM ${this.#files}
-       WHERE tenant_id ${this.#tenantEq} ? AND sha256 = ? AND size = ?
-         AND status IN ('pending', 'committed') AND scan_status IN ('clean', 'not-scanned')
+       WHERE tenant_id ${this.#tenantEq} ? AND sha256 = ? AND size = ? AND disk = ? AND visibility = ?
+         AND status = 'committed' AND scan_status IN ('clean', 'not-scanned')
        ORDER BY created_at LIMIT 1`,
-      [tenantId, sha256, size],
+      [tenantId, query.sha256, query.size, query.disk, query.visibility],
     )
     return rows[0] ? toRecord(rows[0]) : undefined
+  }
+
+  async listByKey(
+    tenantId: string | null,
+    disk: string,
+    key: string,
+  ): Promise<readonly FileRecord[]> {
+    const { rows } = await this.#query(
+      `SELECT * FROM ${this.#files} WHERE tenant_id ${this.#tenantEq} ? AND disk = ? AND key = ?`,
+      [tenantId, disk, key],
+    )
+    return rows.map(toRecord)
   }
 
   async attach(attachments: readonly FileAttachment[]): Promise<void> {
@@ -329,6 +363,78 @@ export class SqlQuotaCounter implements QuotaCounter {
       `UPDATE ${this.#table} SET used_bytes = CASE WHEN used_bytes > ? THEN used_bytes - ? ELSE 0 END
        WHERE tenant_key = ?`,
       [bytes, bytes, tenantKey],
+    )
+  }
+}
+
+/** Options for {@link SqlOwnerQuotaCounter}. */
+export interface SqlOwnerQuotaCounterOptions {
+  readonly client: SqlClient
+  readonly dialect: StoreDialect
+  /** Default `file_owner_quota_usage` (created by migration `0002_files_upload_binding`). */
+  readonly table?: string
+}
+
+/**
+ * An {@link OwnerQuotaCounter} on SQL: one row per `(tenant_key, owner_id)` in its own table,
+ * so the tenant column only ever holds a tenant id (under PostgreSQL RLS it must equal the
+ * current tenant) and the user id has its own column. `reserve` is one conditional
+ * `UPDATE … WHERE used + n <= limit`, atomic under concurrency like {@link SqlQuotaCounter}.
+ *
+ * @example
+ * const owners = createOwnerQuotaGuard({
+ *   counter: new SqlOwnerQuotaCounter({ client, dialect: 'postgres' }),
+ *   limitFor: () => 500 * 1024 * 1024,
+ * })
+ */
+export class SqlOwnerQuotaCounter implements OwnerQuotaCounter {
+  readonly #options: SqlOwnerQuotaCounterOptions
+  readonly #table: string
+
+  constructor(options: SqlOwnerQuotaCounterOptions) {
+    if (options.dialect !== 'postgres' && options.dialect !== 'sqlite')
+      throw new RangeError(`SqlOwnerQuotaCounter: unsupported dialect "${String(options.dialect)}"`)
+    this.#options = options
+    this.#table = quoteIdent(options.table ?? DEFAULT_TABLES.ownerQuota)
+  }
+
+  #query(sql: string, params: readonly SqlValue[]) {
+    return this.#options.client.query(toDialect(sql, this.#options.dialect), params)
+  }
+
+  async usage(tenantKey: string, ownerId: string): Promise<number> {
+    const { rows } = await this.#query(
+      `SELECT used_bytes FROM ${this.#table} WHERE tenant_key = ? AND owner_id = ?`,
+      [tenantKey, ownerId],
+    )
+    return num(rows[0]?.['used_bytes'] ?? 0)
+  }
+
+  async reserve(
+    tenantKey: string,
+    ownerId: string,
+    bytes: number,
+    limit: number,
+  ): Promise<{ readonly ok: boolean; readonly used: number }> {
+    await this.#query(
+      `INSERT INTO ${this.#table} (tenant_key, owner_id, used_bytes) VALUES (?, ?, 0)
+       ON CONFLICT (tenant_key, owner_id) DO NOTHING`,
+      [tenantKey, ownerId],
+    )
+    const { rows } = await this.#query(
+      `UPDATE ${this.#table} SET used_bytes = used_bytes + ?
+       WHERE tenant_key = ? AND owner_id = ? AND used_bytes + ? <= ? RETURNING used_bytes`,
+      [bytes, tenantKey, ownerId, bytes, limit],
+    )
+    if (rows[0]) return { ok: true, used: num(rows[0]['used_bytes']) }
+    return { ok: false, used: await this.usage(tenantKey, ownerId) }
+  }
+
+  async release(tenantKey: string, ownerId: string, bytes: number): Promise<void> {
+    await this.#query(
+      `UPDATE ${this.#table} SET used_bytes = CASE WHEN used_bytes > ? THEN used_bytes - ? ELSE 0 END
+       WHERE tenant_key = ? AND owner_id = ?`,
+      [bytes, bytes, tenantKey, ownerId],
     )
   }
 }

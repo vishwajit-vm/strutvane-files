@@ -22,7 +22,8 @@
  *
  * @module
  */
-import type { FileVisibility } from '@strutvane/contracts'
+import type { FileVisibility } from '@strutvane/framework/contracts'
+import type { ResolvedRules } from './rules.ts'
 import type { ScanStatus } from './scan.ts'
 
 /** Where a file is in its lifecycle. See the module docs. */
@@ -62,6 +63,41 @@ export interface FileRecord {
   readonly updatedAt: string
   /** When the file was marked `deleted` (start of the retention period). */
   readonly deletedAt?: string
+  /**
+   * Who uploaded the file (a user id), for per-user quotas. Absent for files stored without an
+   * owner (system jobs, imports).
+   */
+  readonly ownerId?: string
+  /**
+   * The provider-side multipart session of a resumable upload while it is `uploading`: the
+   * provider's upload id and the part size the client must use. Kept after completion (harmless)
+   * so a retried completion can still find the session.
+   */
+  readonly upload?: ResumableSession
+  /**
+   * The resource the file was uploaded for (e.g. `"invoices"`). A commit must name the same
+   * resource; any other answers 404.
+   */
+  readonly resource: string
+  /**
+   * `rulesFingerprint` (see `rules.ts`) of the rules the file was (or, while `uploading`, will be) checked
+   * against. A commit only attaches the file to a field with the same rules.
+   */
+  readonly rulesFingerprint: string
+  /**
+   * The resolved rules themselves, so confirming a direct upload checks it against the rules it
+   * was created with, never against rules the confirming request supplies. Absent (or unreadable)
+   * rules make a confirm fail closed.
+   */
+  readonly rules?: ResolvedRules
+}
+
+/** A resumable upload's provider-side session (see {@link FileRecord.upload}). */
+export interface ResumableSession {
+  /** The provider's multipart upload id (S3 `UploadId`, or the block-id prefix on Azure). */
+  readonly id: string
+  /** Bytes per part; every part except the last has exactly this size. */
+  readonly partSize: number
 }
 
 /** Fields that may change after insert. */
@@ -96,6 +132,16 @@ export interface AttachmentFilter {
   readonly fileIds?: readonly string[]
 }
 
+/** What {@link FileRecordStore.findDuplicate} looks for. */
+export interface DuplicateQuery {
+  readonly sha256: string
+  readonly size: number
+  /** Only files on this disk (the bytes are reused in place). */
+  readonly disk: string
+  /** Only files with this visibility. */
+  readonly visibility: FileVisibility
+}
+
 /** Query for the cleanup job. */
 export interface StaleQuery {
   readonly status: FileStatus
@@ -119,12 +165,17 @@ export interface FileRecordStore {
     from: readonly FileStatus[],
     patch: FileRecordPatch,
   ): Promise<FileRecord | undefined>
-  /** A live (pending/committed), clean or unscanned file with the same content, for dedupe. */
-  findDuplicate(
-    tenantId: string | null,
-    sha256: string,
-    size: number,
-  ): Promise<FileRecord | undefined>
+  /**
+   * A `committed`, clean or unscanned file of this tenant with the same content, disk and
+   * visibility, whose stored bytes a new upload may reuse (dedupe). The new upload still gets
+   * its own record.
+   */
+  findDuplicate(tenantId: string | null, query: DuplicateQuery): Promise<FileRecord | undefined>
+  /**
+   * Every row of this tenant (any status) whose bytes live at `disk` + `key`. More than one row
+   * means the bytes are shared (dedupe): they are deleted only with the last row.
+   */
+  listByKey(tenantId: string | null, disk: string, key: string): Promise<readonly FileRecord[]>
   /** Add attachments. Re-adding an existing (file, resource, record, field) updates its position. */
   attach(attachments: readonly FileAttachment[]): Promise<void>
   /** Remove attachments; returns the ids of the files that were detached. */
@@ -188,20 +239,31 @@ export class MemoryFileStore implements FileRecordStore {
 
   async findDuplicate(
     tenantId: string | null,
-    sha256: string,
-    size: number,
+    query: DuplicateQuery,
   ): Promise<FileRecord | undefined> {
     for (const row of this.#files.values()) {
       if (
         sameTenant(row.tenantId, tenantId) &&
-        row.sha256 === sha256 &&
-        row.size === size &&
-        (row.status === 'pending' || row.status === 'committed') &&
+        row.sha256 === query.sha256 &&
+        row.size === query.size &&
+        row.disk === query.disk &&
+        row.visibility === query.visibility &&
+        row.status === 'committed' &&
         (row.scanStatus === 'clean' || row.scanStatus === 'not-scanned')
       )
         return row
     }
     return undefined
+  }
+
+  async listByKey(
+    tenantId: string | null,
+    disk: string,
+    key: string,
+  ): Promise<readonly FileRecord[]> {
+    return [...this.#files.values()].filter(
+      (row) => sameTenant(row.tenantId, tenantId) && row.disk === disk && row.key === key,
+    )
   }
 
   async attach(attachments: readonly FileAttachment[]): Promise<void> {

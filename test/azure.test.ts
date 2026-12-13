@@ -1,130 +1,17 @@
-import { readFile } from 'node:fs/promises'
-import { Readable } from 'node:stream'
 import type { TokenCredential } from '@azure/identity'
 import {
   type BlobServiceClient,
-  ContainerClient,
   StorageSharedKeyCredential,
   type UserDelegationKey,
 } from '@azure/storage-blob'
-import { NotFoundError } from '@strutvane/core'
+import { NotFoundError } from '@strutvane/framework/core'
 import { describe, expect, test, vi } from 'vitest'
 import { AzureBlobDisk } from '../src/azure/disk.ts'
 import { createAzureBlobDisk } from '../src/azure/factory.ts'
 import { StorageUnavailableError, UnsafeKeyError } from '../src/errors.ts'
+import { ACCOUNT, fakeContainer, KEY, NOW, restError } from './helpers/fake-azure.ts'
 import { PDF } from './helpers/fixtures.ts'
 import { readAll } from './helpers/memory-disk.ts'
-
-// Azurite's published development account (not a secret).
-const ACCOUNT = 'devstoreaccount1'
-const KEY =
-  'Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw=='
-const NOW = new Date('2026-11-14T12:00:00.000Z')
-
-interface FakeBlob {
-  body: Buffer
-  contentType?: string | undefined
-  contentDisposition?: string | undefined
-  metadata: Record<string, string>
-  lastModified: Date
-}
-
-const restError = (status: number, code: string) =>
-  Object.assign(new Error(code), { name: 'RestError', statusCode: status, code })
-
-/**
- * A real ContainerClient (so SAS generation is the real SDK code, offline) whose network
- * methods are answered from memory.
- */
-function fakeContainer(credential: StorageSharedKeyCredential | TokenCredential) {
-  const real = new ContainerClient(
-    `https://${ACCOUNT}.blob.core.windows.net/files`,
-    credential as StorageSharedKeyCredential,
-  )
-  const blobs = new Map<string, FakeBlob>()
-  const failures: unknown[] = []
-  const takeFailure = () => {
-    const f = failures.shift()
-    if (f) throw f
-  }
-  const container = Object.create(real) as ContainerClient
-  Object.defineProperty(container, 'getBlockBlobClient', {
-    value: (name: string) => {
-      const blob = real.getBlockBlobClient(name)
-      return Object.assign(Object.create(blob), {
-        async uploadFile(
-          path: string,
-          options: {
-            blobHTTPHeaders?: { blobContentType?: string; blobContentDisposition?: string }
-            metadata?: Record<string, string>
-          },
-        ) {
-          takeFailure()
-          blobs.set(name, {
-            body: await readFile(path),
-            contentType: options.blobHTTPHeaders?.blobContentType,
-            contentDisposition: options.blobHTTPHeaders?.blobContentDisposition,
-            metadata: { ...options.metadata },
-            lastModified: NOW,
-          })
-          return {}
-        },
-        async download() {
-          takeFailure()
-          const b = blobs.get(name)
-          if (!b) throw restError(404, 'BlobNotFound')
-          return { readableStreamBody: Readable.from([b.body]) }
-        },
-        async getProperties() {
-          takeFailure()
-          const b = blobs.get(name)
-          if (!b) throw restError(404, 'BlobNotFound')
-          return {
-            contentLength: b.body.length,
-            contentType: b.contentType,
-            metadata: b.metadata,
-            lastModified: b.lastModified,
-          }
-        },
-        async deleteIfExists() {
-          takeFailure()
-          return { succeeded: blobs.delete(name) }
-        },
-      })
-    },
-  })
-  Object.defineProperty(container, 'listBlobsFlat', {
-    value: (options: { prefix: string }) => ({
-      byPage: (page: { maxPageSize: number; continuationToken?: string }) => {
-        const all = [...blobs.keys()].filter((k) => k.startsWith(options.prefix)).sort()
-        const start = page.continuationToken ? Number(page.continuationToken) : 0
-        const names = all.slice(start, start + page.maxPageSize)
-        const next = start + page.maxPageSize < all.length ? String(start + page.maxPageSize) : ''
-        return (async function* () {
-          takeFailure()
-          yield {
-            continuationToken: next,
-            segment: {
-              blobItems: names.map((n) => {
-                const b = blobs.get(n) as FakeBlob
-                return {
-                  name: n,
-                  metadata: b.metadata,
-                  properties: {
-                    contentLength: b.body.length,
-                    contentType: b.contentType,
-                    lastModified: b.lastModified,
-                  },
-                }
-              }),
-            },
-          }
-        })()
-      },
-    }),
-  })
-  return { container, blobs, failures }
-}
 
 const fastRetry = { sleep: async () => {}, attempts: 3 }
 
@@ -237,7 +124,7 @@ describe('AzureBlobDisk (in-memory blobs behind the real SDK client)', () => {
     expect(new URL(await local.temporaryUrl('a.pdf')).searchParams.get('spr')).toBe('https,http')
   })
 
-  test('presigned uploads: create+write only, required headers, metadata as headers', async () => {
+  test('presigned uploads: create only (no overwrite), required headers, metadata as headers', async () => {
     const { disk } = sharedKeyDisk()
     const target = await disk.presignUpload('tenants/t1/u.pdf', {
       contentType: 'application/pdf',
@@ -245,7 +132,7 @@ describe('AzureBlobDisk (in-memory blobs behind the real SDK client)', () => {
       originalName: 'u.pdf',
     })
     const url = new URL(target.url)
-    expect(url.searchParams.get('sp')).toBe('cw')
+    expect(url.searchParams.get('sp')).toBe('c')
     expect(target.headers).toMatchObject({
       'x-ms-blob-type': 'BlockBlob',
       'content-type': 'application/pdf',
@@ -297,7 +184,7 @@ describe('AzureBlobDisk (in-memory blobs behind the real SDK client)', () => {
     const fromConn = await createAzureBlobDisk({
       containerName: 'files',
       auth: {
-        connectionString: `DefaultEndpointsProtocol=http;AccountName=${ACCOUNT};AccountKey=${KEY};BlobEndpoint=http://127.0.0.1:10000/${ACCOUNT};`,
+        connectionString: `DefaultEndpointsProtocol=http;AccountName=${ACCOUNT};AccountKey=${KEY};BlobEndpoint=http://127.0.0.1:10000/${ACCOUNT};`, // trufflehog:ignore
       },
       allowHttp: true,
       now: () => NOW,
@@ -325,5 +212,76 @@ describe('AzureBlobDisk (in-memory blobs behind the real SDK client)', () => {
     await expect(
       createAzureBlobDisk({ containerName: 'f', auth: { accountKey: KEY } }),
     ).rejects.toThrow(/account/)
+  })
+
+  test('resumable uploads: create-only block SAS per part, size-checked listing, commit', async () => {
+    const { disk, blobs, stageBlock } = sharedKeyDisk({ root: 'app' })
+    const key = 'tenants/t1/big.pdf'
+    const uploadId = await disk.createMultipartUpload(key, { contentType: 'application/pdf' })
+    expect(uploadId).toMatch(/^[0-9a-f]{24}$/)
+    expect(await disk.listUploadedParts(key, uploadId)).toEqual([]) // nothing staged yet
+    const target = await disk.presignUploadPart(key, uploadId, 2, { contentLength: 3 })
+    const url = new URL(target.url)
+    expect(url.pathname).toBe('/files/app/tenants/t1/big.pdf')
+    expect(url.searchParams.get('sp')).toBe('c') // cannot overwrite a committed blob
+    expect(url.searchParams.get('comp')).toBe('block')
+    expect(url.searchParams.get('spr')).toBe('https')
+    const blockId = url.searchParams.get('blockid') ?? ''
+    expect(Buffer.from(blockId, 'base64').toString()).toBe(`${uploadId}-000002`)
+    expect(target.headers).toEqual({ 'content-length': '3' })
+
+    const first = (await disk.presignUploadPart(key, uploadId, 1, { contentLength: 4 })).url
+    stageBlock(`app/${key}`, new URL(first).searchParams.get('blockid') ?? '', Buffer.from('%PDF'))
+    stageBlock(`app/${key}`, blockId, Buffer.from('-1.'))
+    // A block from another session for the same blob is ignored, never committed.
+    stageBlock(
+      `app/${key}`,
+      Buffer.from(`${'f'.repeat(24)}-000001`).toString('base64'),
+      Buffer.from('evil'),
+    )
+    stageBlock(`app/${key}`, Buffer.from('not-ours').toString('base64'), Buffer.from('x'))
+    const parts = await disk.listUploadedParts(key, uploadId)
+    expect(parts.map((p) => [p.partNumber, p.size])).toEqual([
+      [1, 4],
+      [2, 3],
+    ])
+    await disk.completeMultipartUpload(key, uploadId, parts, {
+      contentType: 'application/pdf',
+      visibility: 'public',
+      originalName: 'big.pdf',
+    })
+    expect(blobs.get(`app/${key}`)?.body.toString()).toBe('%PDF-1.')
+    expect(await disk.stat(key)).toMatchObject({
+      size: 7,
+      contentType: 'application/pdf',
+      visibility: 'public',
+    })
+    await disk.abortMultipartUpload(key, uploadId) // a no-op on Azure, but must not throw
+  })
+
+  test('resumable uploads: hostile ids and part numbers are refused before any request', async () => {
+    const { disk } = sharedKeyDisk()
+    const key = 'tenants/t1/big.pdf'
+    for (const id of ['', 'ABC', '../x', 'f'.repeat(25)]) {
+      await expect(disk.listUploadedParts(key, id)).rejects.toBeInstanceOf(RangeError)
+      await expect(disk.presignUploadPart(key, id, 1, { contentLength: 1 })).rejects.toBeInstanceOf(
+        RangeError,
+      )
+    }
+    const id = await disk.createMultipartUpload(key, { contentType: 'application/pdf' })
+    for (const n of [0, -1, 1.5, 50_001])
+      await expect(disk.presignUploadPart(key, id, n, { contentLength: 1 })).rejects.toBeInstanceOf(
+        RangeError,
+      )
+    for (const size of [0, 4000 * 1024 * 1024 + 1])
+      await expect(
+        disk.presignUploadPart(key, id, 1, { contentLength: size }),
+      ).rejects.toBeInstanceOf(RangeError)
+    await expect(
+      disk.completeMultipartUpload(key, id, [], { contentType: 'x/y' }),
+    ).rejects.toBeInstanceOf(RangeError)
+    await expect(disk.createMultipartUpload('../x', { contentType: 'x/y' })).rejects.toBeInstanceOf(
+      UnsafeKeyError,
+    )
   })
 })
