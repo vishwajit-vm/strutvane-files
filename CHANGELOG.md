@@ -15,7 +15,7 @@
 
 ### Patch Changes
 
-- First plain 0.x release (no `-next` tag). `@strutvane/framework` is a peer at `^0.4.0` (also `strutvane.compat`, so the 0.4 CLI accepts the package); it is built and tested against `0.4.2`, the version npm serves as `latest`.
+- First plain 0.x release (no `-next` tag). `@strutvane/framework` is a peer at `^0.4.0 || ^0.5.0` (also `strutvane.compat`, so the 0.4 and 0.5 CLIs accept the package): it works with framework 0.4 or 0.5, and is built and tested against `0.5.0`, the version npm serves as `latest`.
 
 ## 0.1.0-next.0
 

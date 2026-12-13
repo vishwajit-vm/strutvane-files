@@ -1,5 +1,19 @@
 # NEXT.md: `v2/files` (`@strutvane/files`)
 
+## 2026-12-13: framework 0.4 or 0.5 (`release/0.1.0`, PR #5)
+
+- Framework 0.5.0 is on npm `latest`, so the package now accepts both lines: peer and
+  `strutvane.compat` `^0.4.0 || ^0.5.0`, dev `@strutvane/framework` `0.5.0` (tests run on the newest
+  line). CHANGELOG 0.1.0 and CLAUDE.md say so. Version stays `0.1.0`, no changeset.
+- No source or test change was needed: the package uses only `/contracts` and `/core`; 0.5.0's
+  changes (admin screens, many-to-many manifest, query aggregates, the CSRF Origin check on API
+  writes, `install:<name>`) don't touch those APIs.
+- Lockfile resolves only from the npm registry; `npm audit --omit=dev --audit-level=high`: 0.
+- `npm ci` then `npm run ci` 3x in a row, all exit 0: 16 files, 299 tests, coverage 97.27 / 91.42 /
+  95.9 / 98.53. `npm run test:integration` (SeaweedFS, Azurite, Postgres in throwaway containers):
+  3 files, 23 passed.
+- Still not merged: the lead merges once the npm trusted publisher and `RELEASE_ENABLED` are set up.
+
 ## 2026-12-12 (later): two PR #5 CI failures fixed (test-only; no product change)
 
 GitHub CI run 49003806218 failed two jobs. Both causes were in tests, not in `src/`.
