@@ -1,8 +1,10 @@
 # @strutvane/files
 
+[![npm](https://img.shields.io/npm/v/@strutvane/files)](https://www.npmjs.com/package/@strutvane/files)
+
 **File uploads that are safe by default:** cloud disks (AWS S3, Cloudflare R2, MinIO, Azure Blob), file and image fields, magic-byte type checks, image decoding with a decompression-bomb guard, EXIF/GPS stripping, virus scanning, per-tenant quotas, attachments with orphan cleanup, and presigned direct-to-cloud uploads.
 
-Part of [Strutvane](https://github.com/vishwajit-vm/strutvane). Spec: [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0002-file-storage-and-uploads.md). Status: `0.1.0-next.0`, not released yet.
+Part of [Strutvane](https://github.com/vishwajit-vm/strutvane). Spec: [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0002-file-storage-and-uploads.md). Status: `0.1.0`, the first release; it works with `@strutvane/framework` 0.4 or 0.5.
 
 ## What it does for you (in plain words)
 
