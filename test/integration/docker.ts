@@ -1,13 +1,24 @@
 // Throwaway Docker containers for integration tests (ADR-0006: Docker is local-only; nothing
 // Docker-related is committed besides this helper). Containers bind to 127.0.0.1 on a random
-// port, carry the label `strutvane-files-test=1`, and are force-removed in afterAll.
+// port, carry the label `strutvane-files-test=1` plus this suite's hygiene labels, and are
+// force-removed in afterAll together with their anonymous volumes (`docker rm -fv`: postgres
+// declares a data volume, and plain `rm -f` left it behind on every run). They are also removed
+// on exit or a termination signal, and a killed run's containers are swept at the next start
+// (`test/support/docker-hygiene.ts`).
 //
 // They do NOT run with `--rm`: a server that crashes during startup would vanish together with
 // its logs, and the suite would only see "not ready" after the whole wait. Keeping the stopped
 // container lets `waitFor` fail at once with the exit code and the last log lines; `stop()`
-// (`docker rm -f`) removes it either way.
+// (`docker rm -fv`) removes it either way.
 import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { promisify } from 'node:util'
+import {
+  containerLabels,
+  removeContainer,
+  sweepStaleContainers,
+  trackContainer,
+} from '../support/docker-hygiene.ts'
 
 const run = promisify(execFile)
 
@@ -29,17 +40,29 @@ export async function startContainer(
   env: Record<string, string> = {},
   volumes: Record<string, string> = {},
 ): Promise<Container> {
-  const { stdout } = await run('docker', [
+  await sweepOnce()
+  // Named, and tracked before `docker run`, so a run that fails half-way is still removed.
+  const name = `strutvane-files-test-${process.pid}-${randomBytes(4).toString('hex')}`
+  const untrack = trackContainer(name)
+  const started = run('docker', [
     'run',
     '-d',
+    '--name',
+    name,
     '--label',
     'strutvane-files-test=1',
+    ...containerLabels(),
     ...ports.flatMap((p) => ['-p', `127.0.0.1::${p}`]),
     ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
     ...Object.entries(volumes).flatMap(([host, inside]) => ['-v', `${host}:${inside}:ro`]),
     image,
     ...args,
   ])
+  const { stdout } = await started.catch(async (error: unknown) => {
+    await removeContainer(name)
+    untrack()
+    throw error
+  })
   const id = stdout.trim()
   return {
     id,
@@ -79,9 +102,18 @@ export async function startContainer(
       }
     },
     async stop() {
-      await run('docker', ['rm', '-f', id]).catch(() => {})
+      await removeContainer(id)
+      untrack()
     },
   }
+}
+
+let swept: Promise<unknown> | undefined
+
+/** Remove containers a killed run of this suite left behind, once per process. */
+function sweepOnce(): Promise<unknown> {
+  swept ??= sweepStaleContainers()
+  return swept
 }
 
 /**

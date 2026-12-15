@@ -7,6 +7,7 @@ import { configDefaults, defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     include: ['test/**/*.integration.test.ts'],
+    globalSetup: ['test/support/run-hygiene.ts'],
     exclude: [...configDefaults.exclude],
     environment: 'node',
     passWithNoTests: false,
