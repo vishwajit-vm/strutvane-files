@@ -17,8 +17,7 @@ import { FileInfectedError, ScanUnavailableError } from './errors.ts'
 
 /** A scan verdict. */
 export type ScanVerdict =
-  | { readonly status: 'clean' }
-  | { readonly status: 'infected'; readonly signature: string }
+  { readonly status: 'clean' } | { readonly status: 'infected'; readonly signature: string }
 
 /** A virus scanner. `scan` throws {@link ScanUnavailableError} (or anything) when it can't answer. */
 export interface VirusScanner {

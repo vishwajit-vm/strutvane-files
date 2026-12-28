@@ -106,11 +106,7 @@ import { checkSize, checkType } from './validate.ts'
 
 /** Domain event types emitted by the manager. */
 export type FileEventType =
-  | 'files.stored'
-  | 'files.committed'
-  | 'files.infected'
-  | 'files.deleted'
-  | 'files.purged'
+  'files.stored' | 'files.committed' | 'files.infected' | 'files.deleted' | 'files.purged'
 
 /** Payload of every file event. No file contents, no client file names (they may hold PII). */
 export interface FileEventPayload {
