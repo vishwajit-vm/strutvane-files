@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NotFoundError } from '@strutvane/framework/core'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { STAGING_PREFIX, stagingKey } from '../src/keys.ts'
 import { createFileManager } from '../src/manager.ts'
@@ -39,8 +39,8 @@ describe('rulesFingerprint', () => {
     expect(rulesFingerprint(base)).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  test('stored rules come back only when they still match their fingerprint', () => {
-    fc.assert(
+  test('stored rules come back only when they still match their fingerprint', async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 1, max: 1_000_000 }),
         fc.boolean(),
