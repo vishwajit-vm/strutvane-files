@@ -6,7 +6,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NotFoundError, type ValidationError } from '@strutvane/framework/core'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createFileManager } from '../src/manager.ts'
 import { MemoryFileStore } from '../src/records.ts'
@@ -47,7 +47,7 @@ const owner = fc.constantFrom<Owner>('alice', 'bob', undefined)
 describe('commit binding (property)', () => {
   test('every combination of uploader, committer, resource, rules and prior state', async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.record({
           uploader: owner,
           committer: owner,

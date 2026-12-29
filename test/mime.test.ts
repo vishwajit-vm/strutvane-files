@@ -1,4 +1,4 @@
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 import { baseMime, detectMime, extensionFor, mimeMatches } from '../src/mime.ts'
 import { EXE, HTML, jpegWithGps, PDF, png, SVG } from './helpers/fixtures.ts'
@@ -82,8 +82,8 @@ describe('detectMime (magic bytes, never names)', () => {
     expect(detectMime(head.subarray(0, head.length - 1))).toBe('text/plain')
   })
 
-  test('fuzz: total, never throws, always returns a type/subtype', () => {
-    fc.assert(
+  test('fuzz: total, never throws, always returns a type/subtype', async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ maxLength: 600 }), (head) => {
         expect(detectMime(head)).toMatch(/^[a-z]+\/[a-z0-9.+-]+$/)
       }),

@@ -1,5 +1,5 @@
 import { NotFoundError } from '@strutvane/framework/core'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, test } from 'vitest'
 import { UnsafeKeyError } from '../src/errors.ts'
 import {
@@ -71,8 +71,8 @@ describe('storage keys (path traversal and friends)', () => {
     expect(() => assertSafeKey(key)).toThrow(UnsafeKeyError)
   })
 
-  test('property: no accepted key can escape the root or contain separators other than /', () => {
-    fc.assert(
+  test('property: no accepted key can escape the root or contain separators other than /', async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 60 }), (key) => {
         if (!isSafeKey(key)) return
         expect(key.split('/').some((s) => s === '..' || s === '.' || s === '')).toBe(false)
