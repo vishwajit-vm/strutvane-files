@@ -11,7 +11,7 @@
  * under the limit. Reservations are released when an upload fails or a file is purged.
  *
  * Counters are pluggable: {@link MemoryQuotaCounter} for tests and single-process apps, and the
- * SQL counter in `@strutvane/files/sql` (one atomic `UPDATE … WHERE used + n <= limit`).
+ * SQL counter in `@strutvane/storage/sql` (one atomic `UPDATE … WHERE used + n <= limit`).
  *
  * @module
  */

@@ -1,5 +1,5 @@
 /**
- * `@strutvane/files/clamav`: a virus scanner for uploads, using a ClamAV daemon (`clamd`).
+ * `@strutvane/storage/clamav`: a virus scanner for uploads, using a ClamAV daemon (`clamd`).
  *
  * ```ts
  * const files = createFileManager({ …, scanner: createClamAvScanner({ host: 'clamav' }) })

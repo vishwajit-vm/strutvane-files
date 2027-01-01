@@ -1,5 +1,5 @@
 /**
- * `@strutvane/files/sql`: the `files` / `file_attachments` / `file_quota_usage` /
+ * `@strutvane/storage/sql`: the `files` / `file_attachments` / `file_quota_usage` /
  * `file_owner_quota_usage` tables as ordered migrations (with ADR-0007 row-level security on
  * PostgreSQL), a SQL record store and atomic per-tenant and per-user quota counters.
  *

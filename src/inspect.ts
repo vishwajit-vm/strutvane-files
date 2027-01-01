@@ -55,7 +55,7 @@ export class ImageProcessorMissingError extends Error {
     super(
       'A raster image was uploaded but no image processor is configured, so it cannot be ' +
         'checked or stripped of metadata. Install the optional peer "sharp" and pass ' +
-        '`imageProcessor: createSharpImageProcessor()` (from "@strutvane/files/images"), or set ' +
+        '`imageProcessor: createSharpImageProcessor()` (from "@strutvane/storage/images"), or set ' +
         '`image: { stripMetadata: false }` and accept the risk explicitly.',
     )
   }

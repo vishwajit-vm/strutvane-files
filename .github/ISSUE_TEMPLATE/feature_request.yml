@@ -9,7 +9,7 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      { label: Proposal, description: How should Strutvane Files solve it? Code sketches welcome. }
+      { label: Proposal, description: How should this package solve it? Code sketches welcome. }
   - type: textarea
     id: alternatives
     attributes: { label: Alternatives / prior art }

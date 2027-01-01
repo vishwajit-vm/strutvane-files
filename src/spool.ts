@@ -80,7 +80,7 @@ export function toWebStream(body: FileBody): ReadableStream<Uint8Array> {
 /** Copy a body to a private temp file. See the module docs for why. */
 export async function spool(body: FileBody, options: SpoolOptions = {}): Promise<SpooledFile> {
   options.signal?.throwIfAborted()
-  const dir = await mkdtemp(join(options.tempDir ?? tmpdir(), 'strutvane-files-'))
+  const dir = await mkdtemp(join(options.tempDir ?? tmpdir(), 'strutvane-storage-'))
   const path = join(dir, 'body')
   const remove = async (): Promise<void> => {
     await rm(dir, { recursive: true, force: true })

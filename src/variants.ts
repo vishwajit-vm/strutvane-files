@@ -3,7 +3,7 @@
  *
  * Variants are generated *after* the upload, by a queue worker, so a request never waits for
  * resizing. This module holds the serialisable parts (specs, keys, the job payload); the
- * worker-side generator lives in `@strutvane/files/images`.
+ * worker-side generator lives in `@strutvane/storage/images`.
  *
  * @module
  */

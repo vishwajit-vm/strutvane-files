@@ -1,4 +1,4 @@
-# CLAUDE.md: Strutvane Files (`@strutvane/files`)
+# CLAUDE.md: Strutvane Storage (`@strutvane/storage`, formerly `@strutvane/files`)
 
 Project memory for Claude Code in this repository. Keep this file short, accurate and current.
 
@@ -14,7 +14,7 @@ Layer 3 of [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/r
 
 ## Status
 
-- **Version `0.1.0`** (plain 0.x, Changesets pre mode exited 2026-12-02), prepared for its first release; not on npm yet (only the reserved placeholder). Peer `@strutvane/framework` `^0.4.0 || ^0.5.0 || ^0.6.0` (framework 0.4, 0.5 or 0.6; dev `0.5.0`).
+- **Renamed 2027-01-01** from `@strutvane/files` (never published) to `@strutvane/storage`; repo `vishwajit-vm/strutvane-storage`. package.json holds the `0.0.0` placeholder until the coordinator runs `changeset version`, which makes the first release `0.1.0`. Peer `@strutvane/framework` `^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0` (dev `0.6.3`). Table names, `files.*` events and exported `File*`/`FILES_*` names are unchanged on purpose.
 - Branch memory: `NEXT.md`.
 
 ## Code map
@@ -33,7 +33,7 @@ Layer 3 of [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/r
 ## Commands
 
 - `npm run ci`: the gate (Biome → tsc → Vitest + coverage 90/90/85/90 → tsdown).
-- `npm run test:integration`: SeaweedFS (S3 API), Azurite, PostgreSQL 18 with RLS. Containers are labelled `strutvane-files-test=1` and removed after.
+- `npm run test:integration`: SeaweedFS (S3 API), Azurite, PostgreSQL 18 with RLS. Containers are labelled `strutvane-storage-test=1` and removed after.
 
 ## Gotchas
 
@@ -52,5 +52,5 @@ Layer 3 of [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/r
 ## Where things are
 
 - `.claude/skills/`: task playbooks (`upload-pipeline-change`, `strutvane-contribute`)
-- `.claude/agents/`: `files-security-reviewer`, `strutvane-ecosystem-guardian`
+- `.claude/agents/`: `storage-security-reviewer`, `strutvane-ecosystem-guardian`
 - `.claude/commands/`: `/spec`, `/pre-pr`
