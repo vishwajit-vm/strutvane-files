@@ -1,5 +1,6 @@
 /**
- * Cloud disks in `config/filesystems.ts` (RFC-0002 §5), Laravel's `s3` disk for TypeScript.
+ * Cloud disks in `config/filesystems.ts` (RFC-0002 §5), Laravel's `s3` disk for TypeScript, plus Azure
+ * Blob (`azure-blob`) and Google Cloud Storage (`gcs`).
  *
  * ```ts
  * // config/filesystems.ts (the installer adds the cloud disk)
@@ -40,9 +41,10 @@
  * @module
  */
 import { StrutvaneError } from '@strutvane/framework/core'
+import { looksLikeKeyMaterial } from './key-material.ts'
 
 /** The cloud drivers this package adds. `azure` is an alias of `azure-blob`. */
-export const CLOUD_DRIVERS: readonly string[] = ['s3', 'azure-blob', 'azure']
+export const CLOUD_DRIVERS: readonly string[] = ['s3', 'azure-blob', 'azure', 'gcs']
 
 /** A disk entry for an S3 or S3-compatible store (AWS, Cloudflare R2, MinIO, DigitalOcean Spaces). */
 export interface S3DiskConfig {
@@ -99,8 +101,33 @@ export interface AzureDiskConfig {
   readonly maxExpirySeconds?: number
 }
 
+/**
+ * A disk entry for Google Cloud Storage. Credentials come from Application Default Credentials
+ * (workload identity, the attached service account, or `GOOGLE_APPLICATION_CREDENTIALS`), never
+ * from a key pasted into config.
+ */
+export interface GcsDiskConfig {
+  readonly driver: 'gcs'
+  /** Required (`GOOGLE_CLOUD_STORAGE_BUCKET`). Empty → the disk is unconfigured. */
+  readonly bucket?: string
+  /** `GOOGLE_CLOUD_PROJECT`. Optional: ADC and key files name their project. */
+  readonly projectId?: string
+  /**
+   * Path to a service-account key file (`GOOGLE_APPLICATION_CREDENTIALS`), a fallback where
+   * workload identity is not available. A path only: key JSON is refused.
+   */
+  readonly keyFile?: string
+  /** `GOOGLE_CLOUD_STORAGE_API_ENDPOINT`: an emulator (http on localhost only) or private endpoint. */
+  readonly apiEndpoint?: string
+  /** `GOOGLE_CLOUD_STORAGE_URL`: base URL for public files (a CDN). */
+  readonly url?: string
+  readonly root?: string
+  /** Upper bound for signed URL lifetimes, in seconds. Default 3600; at most 604800 (V4's 7 days). */
+  readonly maxExpirySeconds?: number
+}
+
 /** A cloud disk entry. */
-export type CloudDiskConfig = S3DiskConfig | AzureDiskConfig
+export type CloudDiskConfig = S3DiskConfig | AzureDiskConfig | GcsDiskConfig
 
 /** What the provider needs to build one S3 disk. */
 export interface PlannedS3Disk {
@@ -145,17 +172,30 @@ export interface PlannedAzureDisk {
   readonly allowHttp?: boolean
 }
 
+/** What the provider needs to build one Google Cloud Storage disk. */
+export interface PlannedGcsDisk {
+  readonly name: string
+  readonly driver: 'gcs'
+  readonly bucket: string
+  readonly projectId?: string
+  readonly keyFilename?: string
+  readonly apiEndpoint?: string
+  readonly publicUrl?: string
+  readonly root?: string
+  readonly maxExpirySeconds?: number
+}
+
 /** A cloud disk that is named in the config but can't be used yet. */
 export interface UnconfiguredDisk {
   readonly name: string
-  readonly driver: 's3' | 'azure-blob'
+  readonly driver: 's3' | 'azure-blob' | 'gcs'
   readonly unconfigured: true
   /** The `.env` keys to set, e.g. `['AWS_BUCKET']`. */
   readonly missing: readonly string[]
 }
 
 /** One cloud disk from the config. */
-export type PlannedCloudDisk = PlannedS3Disk | PlannedAzureDisk | UnconfiguredDisk
+export type PlannedCloudDisk = PlannedS3Disk | PlannedAzureDisk | PlannedGcsDisk | UnconfiguredDisk
 
 /**
  * A setting in `config/filesystems.ts` is invalid. Thrown at boot (fail closed) with the disk and
@@ -332,6 +372,49 @@ function planAzure(name: string, entry: Entry): PlannedCloudDisk {
   }
 }
 
+/** Settings that would put a Google key in config; only a key file path is accepted. */
+const GCS_INLINE_SECRETS: readonly string[] = [
+  'credentials',
+  'key',
+  'privateKey',
+  'private_key',
+  'keyJson',
+  'clientEmail',
+  'client_email',
+]
+
+function planGcs(name: string, entry: Entry): PlannedCloudDisk {
+  for (const setting of GCS_INLINE_SECRETS)
+    if (entry[setting] !== undefined && entry[setting] !== null && entry[setting] !== '')
+      throw new FilesConfigError(
+        `disk "${name}": ${setting} is not accepted for gcs; use workload identity (Application Default Credentials) or keyFile, the path to a key file (GOOGLE_APPLICATION_CREDENTIALS)`,
+      )
+  const bucket = text(entry, name, 'bucket')
+  const projectId = text(entry, name, 'projectId')
+  const keyFile = text(entry, name, 'keyFile')
+  if (keyFile !== undefined && looksLikeKeyMaterial(keyFile))
+    throw new FilesConfigError(
+      `disk "${name}": keyFile must be the path to a service-account key file, not the key itself (raw or base64)`,
+    )
+  const apiEndpoint = endpoint(entry, name, 'apiEndpoint')
+  const url = endpoint(entry, name, 'url')
+  const root = text(entry, name, 'root')
+  const maxExpirySeconds = seconds(entry, name, 'maxExpirySeconds')
+  if (bucket === undefined)
+    return { name, driver: 'gcs', unconfigured: true, missing: ['GOOGLE_CLOUD_STORAGE_BUCKET'] }
+  return {
+    name,
+    driver: 'gcs',
+    bucket,
+    ...optional('projectId', projectId),
+    ...optional('keyFilename', keyFile),
+    ...optional('apiEndpoint', apiEndpoint),
+    ...optional('publicUrl', url),
+    ...optional('root', root),
+    ...optional('maxExpirySeconds', maxExpirySeconds),
+  }
+}
+
 /**
  * Read the cloud disks out of `config/filesystems.ts`'s `disks` map, checking every setting.
  * Disks with other drivers (`local`, `memory`) are skipped: the framework builds those.
@@ -355,7 +438,14 @@ export function planCloudDisks(disks: unknown): readonly PlannedCloudDisk[] {
       throw new FilesConfigError(
         `disk name "${name.slice(0, 64)}" must be lowercase letters, digits, - or _`,
       )
-    planned.push(entry['driver'] === 's3' ? planS3(name, entry) : planAzure(name, entry))
+    const driver = entry['driver']
+    planned.push(
+      driver === 's3'
+        ? planS3(name, entry)
+        : driver === 'gcs'
+          ? planGcs(name, entry)
+          : planAzure(name, entry),
+    )
   }
   return planned
 }

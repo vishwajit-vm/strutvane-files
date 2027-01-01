@@ -8,6 +8,7 @@ export default defineConfig({
     index: 'src/index.ts',
     s3: 'src/s3/index.ts',
     azure: 'src/azure/index.ts',
+    gcs: 'src/gcs/index.ts',
     images: 'src/images/index.ts',
     clamav: 'src/clamav/index.ts',
     sql: 'src/sql/index.ts',
@@ -19,6 +20,12 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   deps: {
-    neverBundle: [/^@strutvane\/framework(\/.*)?$/, /^@aws-sdk\//, /^@azure\//, 'sharp'],
+    neverBundle: [
+      /^@strutvane\/framework(\/.*)?$/,
+      /^@aws-sdk\//,
+      /^@azure\//,
+      /^@google-cloud\//,
+      'sharp',
+    ],
   },
 })

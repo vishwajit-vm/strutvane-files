@@ -2,7 +2,8 @@
 import type { FieldType, StorageDisk } from '@strutvane/framework/contracts'
 import { describe, expectTypeOf, test } from 'vitest'
 import type { AzureBlobDisk } from '../src/azure/disk.ts'
-import type { PresigningDisk, SpoolAwareDisk } from '../src/disk.ts'
+import type { CopyingDisk, PresigningDisk, ResumableDisk, SpoolAwareDisk } from '../src/disk.ts'
+import type { GcsDisk } from '../src/gcs/disk.ts'
 import {
   type ByteSize,
   type FileFieldOptions,
@@ -21,6 +22,10 @@ describe('contracts', () => {
     expectTypeOf<S3Disk>().toExtend<SpoolAwareDisk & PresigningDisk>()
     expectTypeOf<AzureBlobDisk>().toExtend<StorageDisk>()
     expectTypeOf<AzureBlobDisk>().toExtend<SpoolAwareDisk & PresigningDisk>()
+    expectTypeOf<GcsDisk>().toExtend<StorageDisk>()
+    expectTypeOf<GcsDisk>().toExtend<SpoolAwareDisk & PresigningDisk & CopyingDisk>()
+    // Resumable uploads are not offered on GCS yet: the type must not claim them.
+    expectTypeOf<GcsDisk>().not.toExtend<ResumableDisk>()
   })
 
   test('fields are FieldTypes', () => {

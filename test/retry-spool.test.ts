@@ -30,6 +30,19 @@ describe('isTransientError', () => {
     expect(statusOf({ status: 429 })).toBe(429)
     expect(statusOf('nope')).toBeUndefined()
   })
+
+  test('statusOf reads Google ApiError (numeric code) and gaxios responses, never Node codes', () => {
+    expect(statusOf({ code: 503 })).toBe(503)
+    expect(statusOf({ code: 404 })).toBe(404)
+    expect(statusOf({ response: { status: 429 } })).toBe(429)
+    expect(statusOf({ code: 'ECONNRESET' })).toBeUndefined()
+    expect(statusOf({ code: 42 })).toBeUndefined() // not an HTTP status
+    expect(statusOf({ code: 1000 })).toBeUndefined()
+    expect(isTransientError({ code: 503 })).toBe(true)
+    expect(isTransientError({ code: 429 })).toBe(true)
+    expect(isTransientError({ code: 403 })).toBe(false)
+    expect(isTransientError({ response: { status: 502 } })).toBe(true)
+  })
 })
 
 describe('withRetry', () => {

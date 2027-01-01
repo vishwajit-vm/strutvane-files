@@ -125,6 +125,28 @@ export interface ResumableDisk extends StorageDisk {
   abortMultipartUpload(key: string, uploadId: string): Promise<void>
 }
 
+/**
+ * A disk that copies and moves objects inside the provider, without the bytes passing through
+ * the app (Google Cloud Storage rewrites server-side). Both keys are storage keys the server
+ * chose, checked like every other key. The copy keeps the source's type, visibility, original
+ * name and checksum metadata.
+ *
+ * `move` is a copy of the source version it read, then a delete of exactly that version, each
+ * retried on its own: a newer write to the source in between survives, and no step loses data.
+ */
+export interface CopyingDisk extends StorageDisk {
+  /** Copy `from` to `to` (replacing `to`). Rejects with a not-found error if `from` is missing. */
+  copy(from: string, to: string): Promise<StoredFile>
+  /** Move `from` to `to` (replacing `to`). Rejects with a not-found error if `from` is missing. */
+  move(from: string, to: string): Promise<StoredFile>
+}
+
+/** Whether a disk implements {@link CopyingDisk}. */
+export function isCopying(disk: StorageDisk): disk is CopyingDisk {
+  const candidate = disk as Partial<CopyingDisk>
+  return typeof candidate.copy === 'function' && typeof candidate.move === 'function'
+}
+
 /** Whether a disk implements {@link ResumableDisk}. */
 export function isResumable(disk: StorageDisk): disk is ResumableDisk {
   const candidate = disk as Partial<ResumableDisk>

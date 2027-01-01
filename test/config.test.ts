@@ -220,3 +220,79 @@ describe('planCloudDisks: Azure', () => {
     ).toThrow(/auth must be/)
   })
 })
+
+describe('planCloudDisks: gcs', () => {
+  test('a full entry becomes a planned disk (ADC: no credentials at all)', () => {
+    expect(
+      planCloudDisks({
+        gcs: {
+          driver: 'gcs',
+          bucket: 'uploads',
+          projectId: 'acme-prod',
+          url: 'https://cdn.example.com',
+          root: 'app',
+          maxExpirySeconds: 900,
+        },
+      }),
+    ).toEqual([
+      {
+        name: 'gcs',
+        driver: 'gcs',
+        bucket: 'uploads',
+        projectId: 'acme-prod',
+        publicUrl: 'https://cdn.example.com',
+        root: 'app',
+        maxExpirySeconds: 900,
+      },
+    ])
+  })
+
+  test('a key file path and a loopback emulator are accepted', () => {
+    const [disk] = planCloudDisks({
+      gcs: {
+        driver: 'gcs',
+        bucket: 'b',
+        keyFile: '/run/secrets/gcs.json',
+        apiEndpoint: 'http://127.0.0.1:4443',
+      },
+    })
+    expect(disk).toMatchObject({
+      keyFilename: '/run/secrets/gcs.json',
+      apiEndpoint: 'http://127.0.0.1:4443',
+    })
+  })
+
+  test('an empty bucket is unconfigured and names the .env key', () => {
+    const [disk] = planCloudDisks({ gcs: { driver: 'gcs', bucket: '' } })
+    expect(disk && isUnconfigured(disk)).toBe(true)
+    expect(disk).toEqual({
+      name: 'gcs',
+      driver: 'gcs',
+      unconfigured: true,
+      missing: ['GOOGLE_CLOUD_STORAGE_BUCKET'],
+    })
+  })
+
+  test('a key in config is refused, in every spelling, with the way to fix it', () => {
+    for (const setting of ['credentials', 'key', 'privateKey', 'keyJson'])
+      expect(() => planCloudDisks({ gcs: { driver: 'gcs', bucket: 'b', [setting]: 'x' } })).toThrow(
+        /workload identity/,
+      )
+    for (const keyFile of ['{"type":"service_account"}', 'a private_key b'])
+      expect(() => planCloudDisks({ gcs: { driver: 'gcs', bucket: 'b', keyFile } })).toThrow(
+        /path to a service-account key file/,
+      )
+  })
+
+  test('unsafe or mistyped settings stop boot', () => {
+    expect(() =>
+      planCloudDisks({
+        gcs: { driver: 'gcs', bucket: 'b', apiEndpoint: 'http://gcs.example.com' },
+      }),
+    ).toThrow(/https/)
+    expect(() => planCloudDisks({ gcs: { driver: 'gcs', bucket: 7 } })).toThrow(/string/)
+    expect(() =>
+      planCloudDisks({ gcs: { driver: 'gcs', bucket: 'b', maxExpirySeconds: 604_801 } }),
+    ).toThrow(FilesConfigError)
+  })
+})
