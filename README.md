@@ -145,6 +145,12 @@ Messages come from catalogs: `@strutvane/core`'s built-ins plus `FILES_MESSAGES_
 
 `npm run ci` runs everything without Docker, using in-process fakes behind the real AWS and Azure SDK clients, a ClamAV-protocol server, real `sharp`, and real SQLite. `npm run test:integration` runs the disks against a real S3-compatible server (SeaweedFS), Azurite and PostgreSQL with RLS, in throwaway containers.
 
+## Author
+
+Strutvane is created and maintained by **Vishwajit Mall** — [@vishwajitvm](https://github.com/vishwajitvm) · vishwajitmall50@gmail.com
+
+Trademarks: see [TRADEMARKS.md](TRADEMARKS.md).
+
 ## License
 
-MIT
+[MIT](LICENSE) © Vishwajit Mall
