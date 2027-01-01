@@ -9,6 +9,7 @@
  * | `@strutvane/storage` | file manager, fields, rules, validation, quotas, scan hook, keys, MIME | — |
  * | `@strutvane/storage/s3` | `S3Disk` (AWS S3, R2, MinIO, …) | `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` |
  * | `@strutvane/storage/azure` | `AzureBlobDisk` | `@azure/storage-blob` (+ `@azure/identity`) |
+ * | `@strutvane/storage/gcs` | `GcsDisk` (Google Cloud Storage) | `@google-cloud/storage` |
  * | `@strutvane/storage/images` | sharp image processor, variant worker | `sharp` |
  * | `@strutvane/storage/clamav` | ClamAV scanner | a `clamd` server |
  * | `@strutvane/storage/sql` | tables (with RLS), SQL store, SQL quota counter | `pg` or `node:sqlite` |
@@ -16,10 +17,12 @@
  * @module
  */
 export {
+  type CopyingDisk,
   clampExpiry,
   type DirectUploadTarget,
   type FilesPutOptions,
   type FilesTemporaryUrlOptions,
+  isCopying,
   isPresigning,
   isResumable,
   isSpoolAware,

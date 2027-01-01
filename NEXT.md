@@ -1,5 +1,31 @@
 # NEXT.md: `@strutvane/storage` (formerly `@strutvane/files`)
 
+## 2027-01-01: Google Cloud Storage disk (`feat/gcs-disk`, after 0.1.0; minor changeset)
+
+- `@strutvane/storage/gcs`: `GcsDisk` + `createGcsClient` (optional peer `@google-cloud/storage`
+  ^9.1.0; dev 9.1.0 and `google-auth-library` 11.4.1 for the emulator test). The 33 new lockfile
+  packages have no install scripts (`hasInstallScript` only on the existing `fsevents`), so no
+  `allowScripts` entry was needed.
+- Parity with S3/Azure: spooled uploads (fresh stream per retry, CRC32C), stat/get (generation-
+  pinned)/exists/delete/list, visibility as metadata, `url()` only with `publicUrl`, V4 signed
+  read URLs and create-only, size-pinned upload URLs, retries → `STORAGE_UNAVAILABLE`. Extra:
+  `CopyingDisk` (`copy`/`move`, move pinned to the source generation). Not done: resumable
+  (multi-part) direct uploads (GCS XML multipart or resumable sessions): follow-up issue.
+- List cursors are keys (`startOffset`), so `tenantDisk` paging works (the S3/Azure disks return
+  opaque provider tokens, which `tenantDisk` drops: follow-up issue).
+- `config.ts` plans `driver: 'gcs'` disks (`GOOGLE_CLOUD_STORAGE_BUCKET`, `GOOGLE_CLOUD_PROJECT`,
+  `GOOGLE_APPLICATION_CREDENTIALS` as a path, `GOOGLE_CLOUD_STORAGE_URL`,
+  `GOOGLE_CLOUD_STORAGE_API_ENDPOINT`); inline keys refused. `retry.ts` `statusOf` reads Google's
+  numeric `ApiError.code` and gaxios `response.status`.
+- Security review (security-reviewer agent): 0 critical/high; the 3 mediums fixed with tests
+  (`STORAGE_EMULATOR_HOST` checked like `apiEndpoint`; https endpoints limited to
+  `*.googleapis.com` unless `allowCustomEndpoint`; base64/long key material refused in
+  `keyFilename` and `GOOGLE_APPLICATION_CREDENTIALS`, `src/key-material.ts` + property tests).
+  Lows fixed: move generation preconditions, one clock reading per signature, list page cap is an
+  error, unsafe foreign keys skipped. Open lows: see the private findings file.
+- Local (targeted): `vitest run --coverage` 334 passed, 97.22/91.11/96.26/98.52; GCS integration on
+  fake-gcs-server 1.52.2: 3 passed, container removed; biome, tsc, tsdown clean.
+
 ## 2027-01-01: renamed to `@strutvane/storage`; accepts framework 0.7 (`chore/rename-to-storage`)
 
 - The project lead renamed the package (never published as `@strutvane/files`) and the GitHub repo

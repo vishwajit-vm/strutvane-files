@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/@strutvane/storage)](https://www.npmjs.com/package/@strutvane/storage)
 
-**File uploads that are safe by default:** cloud disks (AWS S3, Cloudflare R2, MinIO, Azure Blob), file and image fields, magic-byte type checks, image decoding with a decompression-bomb guard, EXIF/GPS stripping, virus scanning, per-tenant quotas, attachments with orphan cleanup, and presigned direct-to-cloud uploads.
+**File uploads that are safe by default:** cloud disks (AWS S3, Cloudflare R2, MinIO, Azure Blob, Google Cloud Storage), file and image fields, magic-byte type checks, image decoding with a decompression-bomb guard, EXIF/GPS stripping, virus scanning, per-tenant quotas, attachments with orphan cleanup, and presigned direct-to-cloud uploads.
 
 Part of [Strutvane](https://github.com/vishwajit-vm/strutvane). Spec: [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0002-file-storage-and-uploads.md). Status: preparing the first release, `0.1.0`; it works with `@strutvane/framework` 0.4, 0.5, 0.6 or 0.7. Formerly named `@strutvane/files` (never published under that name).
 
@@ -29,6 +29,7 @@ npm install @strutvane/storage
 # then only what you use:
 npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner   # S3, R2, MinIO
 npm install @azure/storage-blob @azure/identity                 # Azure Blob
+npm install @google-cloud/storage                               # Google Cloud Storage
 npm install sharp                                               # images
 ```
 
@@ -68,6 +69,45 @@ await files.commit({
 // 3. Serve it: a signed URL valid for 5 minutes
 const url = await files.temporaryUrl('acme', pdf.id)
 ```
+
+### Cloud disks
+
+| Provider | Import | Build it |
+|---|---|---|
+| AWS S3, Cloudflare R2, MinIO, Spaces | `@strutvane/storage/s3` | `new S3Disk({ bucket, client: createS3Client({ region }) })` |
+| Azure Blob | `@strutvane/storage/azure` | `await createAzureBlobDisk({ account, containerName, auth: 'managed-identity' })` |
+| Google Cloud Storage | `@strutvane/storage/gcs` | `new GcsDisk({ bucket, client: createGcsClient({ projectId }) })` |
+
+All three implement the same contract and capabilities (streamed spooled uploads, private by default, short-lived signed URLs, presigned direct uploads that can't overwrite, retries with backoff and jitter ending in `STORAGE_UNAVAILABLE` 503 + `Retry-After`, `NotFound` for missing files), so a disk swap needs no code change. Differences: S3 and Azure also offer resumable (multi-part) direct uploads; GCS offers server-side `copy()` and `move()`.
+
+#### Google Cloud Storage
+
+```ts
+import { GcsDisk, createGcsClient } from '@strutvane/storage/gcs'
+
+const gcs = new GcsDisk({
+  bucket: process.env.GOOGLE_CLOUD_STORAGE_BUCKET!,
+  client: createGcsClient({ projectId: process.env.GOOGLE_CLOUD_PROJECT }),
+  publicUrl: process.env.GOOGLE_CLOUD_STORAGE_URL,   // optional CDN for public files
+})
+await gcs.copy('reports/a.pdf', 'archive/a.pdf')      // server-side, the bytes never pass through the app
+```
+
+| `.env` key | What | Secret? |
+|---|---|---|
+| `GOOGLE_CLOUD_STORAGE_BUCKET` | The bucket | no |
+| `GOOGLE_CLOUD_PROJECT` | Project id (optional with ADC) | no |
+| `GOOGLE_APPLICATION_CREDENTIALS` | **Path** to a service-account key file, only where workload identity isn't available. Keep the file outside the project. | the file is; the path isn't |
+| `GOOGLE_CLOUD_STORAGE_URL` | Base URL for `public` files (a CDN) | no |
+| `GOOGLE_CLOUD_STORAGE_API_ENDPOINT` | An emulator (`http://127.0.0.1:4443`) or private endpoint | no |
+
+- **Credentials:** Application Default Credentials first (workload identity on GKE and Cloud Run, the attached service account on Compute Engine, `gcloud auth application-default login` locally). A key file is the fallback, by path only: `createGcsClient` and the config refuse key JSON, so a key never lands in config, `.env` or logs.
+- **Signed URLs** are V4. Without a key file they are signed through the IAM `signBlob` API: grant the runtime service account **Service Account Token Creator** on itself. Download URLs default to 5 minutes; `maxExpirySeconds` caps them (default 1 hour, never more than V4's 7 days).
+- **Direct uploads** sign `x-goog-if-generation-match: 0` (create only: a client holding the URL can't replace a file after it was verified), `x-goog-content-length-range` pinned to the planned size, the content type and the metadata headers. Add a CORS rule on the bucket for your app's origin (`PUT`, those headers).
+- **Keep the bucket private:** use uniform bucket-level access and public access prevention, and never grant `allUsers` on the bucket: that would make private files readable too. `url()` therefore answers only with `publicUrl` (a CDN, or a prefix opened with an IAM condition). Add a lifecycle rule that deletes `staging/` after a day.
+- **Endpoints:** the Google client sends an OAuth token with every request, so `apiEndpoint` (and `STORAGE_EMULATOR_HOST`, which the client obeys) must be a `*.googleapis.com` host (Private Service Connect and regional endpoints included) or a loopback emulator; any other https host needs `allowCustomEndpoint: true`. For an emulator, pass an `authClient` with a static token so no real credential is sent to it.
+- **Enforcement is Google's:** create-only, the size range and the signed headers are checked by GCS itself. The unit tests prove what is signed; the emulator in the integration suite does not check signatures, so verify CORS and uploads against a real bucket before going live.
+- **Listing cursors are keys**, so paging works through the framework's `tenantDisk` (`storage.forTenant(...)`) and can never leave the tenant's prefix.
 
 ### Fields (for models)
 
@@ -143,7 +183,7 @@ Messages come from catalogs: `@strutvane/core`'s built-ins plus `FILES_MESSAGES_
 
 ## Testing
 
-`npm run ci` runs everything without Docker, using in-process fakes behind the real AWS and Azure SDK clients, a ClamAV-protocol server, real `sharp`, and real SQLite. `npm run test:integration` runs the disks against a real S3-compatible server (SeaweedFS), Azurite and PostgreSQL with RLS, in throwaway containers.
+`npm run ci` runs everything without Docker, using in-process fakes behind the real AWS, Azure and Google SDK clients (Google's V4 signing runs for real, offline, with a key generated per run), a ClamAV-protocol server, real `sharp`, and real SQLite. `npm run test:integration` runs the disks against a real S3-compatible server (SeaweedFS), Azurite, fake-gcs-server and PostgreSQL with RLS, in throwaway containers (the GCS suite is skipped when Docker isn't available).
 
 ## Author
 

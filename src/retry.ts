@@ -62,13 +62,20 @@ function field(error: unknown, name: string): unknown {
     : undefined
 }
 
-/** The HTTP status carried by an SDK error (AWS `$metadata.httpStatusCode`, Azure `statusCode`). */
+/**
+ * The HTTP status carried by an SDK error: AWS `$metadata.httpStatusCode`, Azure `statusCode`,
+ * Google's `ApiError.code` (a number there; Node's own `code` is always a string such as
+ * `ECONNRESET`, so only a number in the HTTP range counts) and gaxios' `response.status`.
+ */
 export function statusOf(error: unknown): number | undefined {
   const meta = field(error, '$metadata')
+  const code = field(error, 'code')
   const candidates = [
     field(meta, 'httpStatusCode'),
     field(error, 'statusCode'),
     field(error, 'status'),
+    typeof code === 'number' && code >= 100 && code <= 599 ? code : undefined,
+    field(field(error, 'response'), 'status'),
   ]
   for (const c of candidates) if (typeof c === 'number') return c
   return undefined
