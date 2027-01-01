@@ -1,5 +1,5 @@
 /**
- * `@strutvane/files/s3`: a `StorageDisk` for AWS S3 and S3-compatible stores (Cloudflare R2,
+ * `@strutvane/storage/s3`: a `StorageDisk` for AWS S3 and S3-compatible stores (Cloudflare R2,
  * MinIO, Backblaze B2, …). Requires the optional peers `@aws-sdk/client-s3` and
  * `@aws-sdk/s3-request-presigner`.
  *

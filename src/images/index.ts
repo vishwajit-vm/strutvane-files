@@ -1,5 +1,5 @@
 /**
- * `@strutvane/files/images`: image processing with `sharp` (an optional peer dependency).
+ * `@strutvane/storage/images`: image processing with `sharp` (an optional peer dependency).
  *
  * - {@link createSharpImageProcessor}: decode with a pixel cap, auto-orient, strip metadata.
  *   `createFileManager` loads it automatically when `sharp` is installed.

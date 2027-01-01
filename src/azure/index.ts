@@ -1,5 +1,5 @@
 /**
- * `@strutvane/files/azure`: a `StorageDisk` for Azure Blob Storage. Requires the optional peer
+ * `@strutvane/storage/azure`: a `StorageDisk` for Azure Blob Storage. Requires the optional peer
  * `@azure/storage-blob` (and `@azure/identity` for managed identity).
  *
  * ```ts

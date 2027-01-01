@@ -125,7 +125,7 @@ function schema<T>(
   return {
     '~standard': {
       version: 1,
-      vendor: 'strutvane-files',
+      vendor: 'strutvane-storage',
       validate: (value) => {
         const issues = validate(value)
         return issues.length > 0 ? { issues } : { value: value as T }

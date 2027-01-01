@@ -1,6 +1,6 @@
 /**
  * The image-processing seam. The upload pipeline only knows this interface; the `sharp`-based
- * implementation lives in `@strutvane/files/images`, so apps that never handle images don't
+ * implementation lives in `@strutvane/storage/images`, so apps that never handle images don't
  * need the native dependency.
  *
  * @module

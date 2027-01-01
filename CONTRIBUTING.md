@@ -1,6 +1,6 @@
-# Contributing to Strutvane Files
+# Contributing to Strutvane Storage
 
-Thanks for your interest! Strutvane Files (`@strutvane/files`) is part of [Strutvane](https://github.com/vishwajit-vm/strutvane). Its spec is [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0002-file-storage-and-uploads.md).
+Thanks for your interest! Strutvane Storage (`@strutvane/storage`) is part of [Strutvane](https://github.com/vishwajit-vm/strutvane). Its spec is [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0002-file-storage-and-uploads.md).
 
 ## Ground rules
 - Be kind and constructive. We follow the [Contributor Covenant](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).

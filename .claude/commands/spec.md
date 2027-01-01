@@ -1,5 +1,5 @@
 ---
-description: Show the relevant Strutvane Files spec section for a topic
+description: Show the relevant Strutvane Storage spec section for a topic
 argument-hint: <topic>
 ---
 

@@ -1,7 +1,7 @@
 {
-  "name": "@strutvane/files",
-  "version": "0.1.0",
-  "description": "Cloud storage for Strutvane apps: S3 (and R2, MinIO, Spaces) and Azure Blob disks from config/filesystems.ts, presigned and resumable direct-to-cloud uploads, magic-byte validation, EXIF/GPS stripping, virus scanning with quarantine, per-tenant quotas and attachments with orphan cleanup.",
+  "name": "@strutvane/storage",
+  "version": "0.0.0",
+  "description": "Cloud storage and safe uploads for Strutvane apps: S3 (and R2, MinIO, Spaces) and Azure Blob disks from config/filesystems.ts, presigned and resumable direct-to-cloud uploads, magic-byte validation, EXIF/GPS stripping, virus scanning with quarantine, per-tenant quotas and attachments with orphan cleanup.",
   "keywords": [
     "strutvane",
     "file-upload",
@@ -14,13 +14,13 @@
     "clamav",
     "typescript"
   ],
-  "homepage": "https://github.com/vishwajit-vm/strutvane-files#readme",
+  "homepage": "https://github.com/vishwajit-vm/strutvane-storage#readme",
   "bugs": {
-    "url": "https://github.com/vishwajit-vm/strutvane-files/issues"
+    "url": "https://github.com/vishwajit-vm/strutvane-storage/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vishwajit-vm/strutvane-files.git"
+    "url": "git+https://github.com/vishwajit-vm/strutvane-storage.git"
   },
   "license": "MIT",
   "author": {
@@ -92,8 +92,8 @@
     "release": "changeset publish"
   },
   "strutvane": {
-    "id": "files",
-    "name": "Cloud files",
+    "id": "storage",
+    "name": "Cloud storage",
     "description": "S3 and Azure Blob disks, presigned and resumable uploads, virus scanning, quotas",
     "category": "back-office",
     "tags": [
@@ -102,11 +102,11 @@
       "storage",
       "uploads"
     ],
-    "compat": "^0.4.0 || ^0.5.0 || ^0.6.0",
-    "docs": "https://github.com/vishwajit-vm/strutvane-files#readme"
+    "compat": "^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0",
+    "docs": "https://github.com/vishwajit-vm/strutvane-storage#readme"
   },
   "peerDependencies": {
-    "@strutvane/framework": "^0.4.0 || ^0.5.0 || ^0.6.0",
+    "@strutvane/framework": "^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0",
     "@aws-sdk/client-s3": "^3.1100.0",
     "@aws-sdk/s3-request-presigner": "^3.1100.0",
     "@azure/identity": "^4.10.0",
@@ -137,7 +137,7 @@
     "@azure/storage-blob": "12.34.0",
     "@biomejs/biome": "2.6.11",
     "@changesets/cli": "3.2.0",
-    "@strutvane/framework": "0.5.4",
+    "@strutvane/framework": "0.6.3",
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1",
     "@vitest/coverage-v8": "5.1.2",

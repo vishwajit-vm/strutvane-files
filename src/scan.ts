@@ -9,7 +9,7 @@
  * - `pending-scan`: store the file but mark it `pending-scan`; it is hidden (never served) until
  *   a later scan marks it clean. Use this when availability matters more than immediacy.
  *
- * `@strutvane/files/clamav` provides a ClamAV (`clamd`) scanner.
+ * `@strutvane/storage/clamav` provides a ClamAV (`clamd`) scanner.
  *
  * @module
  */

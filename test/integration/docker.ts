@@ -1,6 +1,6 @@
 // Throwaway Docker containers for integration tests (ADR-0006: Docker is local-only; nothing
 // Docker-related is committed besides this helper). Containers bind to 127.0.0.1 on a random
-// port, carry the label `strutvane-files-test=1`, and are force-removed in afterAll.
+// port, carry the label `strutvane-storage-test=1`, and are force-removed in afterAll.
 //
 // They do NOT run with `--rm`: a server that crashes during startup would vanish together with
 // its logs, and the suite would only see "not ready" after the whole wait. Keeping the stopped
@@ -33,7 +33,7 @@ export async function startContainer(
     'run',
     '-d',
     '--label',
-    'strutvane-files-test=1',
+    'strutvane-storage-test=1',
     ...ports.flatMap((p) => ['-p', `127.0.0.1::${p}`]),
     ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
     ...Object.entries(volumes).flatMap(([host, inside]) => ['-v', `${host}:${inside}:ro`]),

@@ -1,10 +1,10 @@
-# @strutvane/files
+# @strutvane/storage
 
-[![npm](https://img.shields.io/npm/v/@strutvane/files)](https://www.npmjs.com/package/@strutvane/files)
+[![npm](https://img.shields.io/npm/v/@strutvane/storage)](https://www.npmjs.com/package/@strutvane/storage)
 
 **File uploads that are safe by default:** cloud disks (AWS S3, Cloudflare R2, MinIO, Azure Blob), file and image fields, magic-byte type checks, image decoding with a decompression-bomb guard, EXIF/GPS stripping, virus scanning, per-tenant quotas, attachments with orphan cleanup, and presigned direct-to-cloud uploads.
 
-Part of [Strutvane](https://github.com/vishwajit-vm/strutvane). Spec: [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0002-file-storage-and-uploads.md). Status: `0.1.0`, the first release; it works with `@strutvane/framework` 0.4, 0.5 or 0.6.
+Part of [Strutvane](https://github.com/vishwajit-vm/strutvane). Spec: [RFC-0002](https://github.com/vishwajit-vm/strutvane/blob/main/docs/rfcs/0002-file-storage-and-uploads.md). Status: preparing the first release, `0.1.0`; it works with `@strutvane/framework` 0.4, 0.5, 0.6 or 0.7. Formerly named `@strutvane/files` (never published under that name).
 
 ## What it does for you (in plain words)
 
@@ -25,7 +25,7 @@ Part of [Strutvane](https://github.com/vishwajit-vm/strutvane). Spec: [RFC-0002]
 ## Install
 
 ```bash
-npm install @strutvane/files
+npm install @strutvane/storage
 # then only what you use:
 npm install @aws-sdk/client-s3 @aws-sdk/s3-request-presigner   # S3, R2, MinIO
 npm install @azure/storage-blob @azure/identity                 # Azure Blob
@@ -35,15 +35,15 @@ npm install sharp                                               # images
 ## Quick start
 
 ```ts
-import { createFileManager, createQuotaGuard, MemoryFileStore, MemoryQuotaCounter } from '@strutvane/files'
-import { S3Disk, createS3Client } from '@strutvane/files/s3'
+import { createFileManager, createQuotaGuard, MemoryFileStore, MemoryQuotaCounter } from '@strutvane/storage'
+import { S3Disk, createS3Client } from '@strutvane/storage/s3'
 
 const s3 = new S3Disk({ bucket: process.env.S3_BUCKET!, client: createS3Client({ region: 'eu-central-1' }) })
 
 const files = createFileManager({
   disks: { s3 },
   defaultDisk: 's3',
-  store: new MemoryFileStore(),            // use SqlFileStore from '@strutvane/files/sql' in production
+  store: new MemoryFileStore(),            // use SqlFileStore from '@strutvane/storage/sql' in production
   quota: createQuotaGuard({ counter: new MemoryQuotaCounter(), limitFor: () => 5 * 1024 ** 3 }),
 })
 
@@ -72,7 +72,7 @@ const url = await files.temporaryUrl('acme', pdf.id)
 ### Fields (for models)
 
 ```ts
-import { fileField, imageField, filesField } from '@strutvane/files'
+import { fileField, imageField, filesField } from '@strutvane/storage'
 
 fileField.validator({ accept: ['application/pdf'], maxSize: '10MB', required: true })
 imageField.validator({ maxSize: '2MB', image: { maxWidth: 4000, maxHeight: 4000 } })
@@ -106,9 +106,9 @@ With `dedupe: true`, an upload whose bytes match a committed, private file of th
 ### Images, scanning, SQL
 
 ```ts
-import { createSharpImageProcessor, runVariantJob } from '@strutvane/files/images'
-import { createClamAvScanner } from '@strutvane/files/clamav'
-import { filesMigrations, SqlFileStore, SqlOwnerQuotaCounter, SqlQuotaCounter } from '@strutvane/files/sql'
+import { createSharpImageProcessor, runVariantJob } from '@strutvane/storage/images'
+import { createClamAvScanner } from '@strutvane/storage/clamav'
+import { filesMigrations, SqlFileStore, SqlOwnerQuotaCounter, SqlQuotaCounter } from '@strutvane/storage/sql'
 
 createFileManager({ …, scanner: createClamAvScanner({ host: 'clamav' }), scanPolicy: 'fail-closed' })
 // Ordered, named migrations (tables + ADR-0007 RLS). Run every one you haven't run yet, in order.

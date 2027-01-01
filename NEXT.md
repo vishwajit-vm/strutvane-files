@@ -1,4 +1,30 @@
-# NEXT.md: `v2/files` (`@strutvane/files`)
+# NEXT.md: `@strutvane/storage` (formerly `@strutvane/files`)
+
+## 2027-01-01: renamed to `@strutvane/storage`; accepts framework 0.7 (`chore/rename-to-storage`)
+
+- The project lead renamed the package (never published as `@strutvane/files`) and the GitHub repo
+  (`vishwajit-vm/strutvane-storage`; the old URL redirects). npm name, repo URLs, README, docs,
+  TSDoc module headers, the `strutvane` block (`id: storage`, so `node strut add storage`), the
+  Standard Schema vendor (`strutvane-storage`), temp-dir and test-container prefixes
+  (`strutvane-storage-`, label `strutvane-storage-test=1`) and the repo's own agent
+  (`storage-security-reviewer`) all use the new name.
+- Kept on purpose (they describe files, not the package): table names, `files.*` events,
+  `files.variants` jobs, exported names (`createFileManager`, `FILES_MESSAGES_EN`, …).
+- The CLI has no package-name aliases (`add files` would expand to `@strutvane/files`), so there is
+  no `files` alias.
+- Versioning: package.json holds `0.0.0` (the new-add-on placeholder that the release script
+  refuses to stage) and one **minor** changeset, so `changeset version` produces `0.1.0`. The old
+  `0.1.0` notes stay in CHANGELOG under "Before the rename"; changesets inserts the new `0.1.0`
+  above them. The pending 0.6 patch changeset is folded into the minor one.
+- Peer and `strutvane.compat`: `^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0`. Dev framework 0.6.3 (npm
+  `latest`; 0.7.0 is not on npm yet). No RFC-0042 seam applies: the package has no outbound fetch
+  and no secret comparison, and its one `JSON.parse` reads server-written rules checked against a
+  fingerprint.
+- Local (targeted, busy laptop): `npx tsc --noEmit` clean, `npx vitest run` 16 files / 299 passed,
+  `biome check` clean, `tsdown` builds. Evidence is the PR's GitHub CI.
+- Before the first release the lead must create the npm package `@strutvane/storage` (placeholder
+  or first publish) and its trusted publisher, then set `RELEASE_ENABLED`.
+
 
 ## 2026-12-13: framework 0.4 or 0.5 (`release/0.1.0`, PR #5)
 
