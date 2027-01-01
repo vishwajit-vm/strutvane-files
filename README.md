@@ -109,6 +109,35 @@ await gcs.copy('reports/a.pdf', 'archive/a.pdf')      // server-side, the bytes 
 - **Enforcement is Google's:** create-only, the size range and the signed headers are checked by GCS itself. The unit tests prove what is signed; the emulator in the integration suite does not check signatures, so verify CORS and uploads against a real bucket before going live.
 - **Listing cursors are keys**, so paging works through the framework's `tenantDisk` (`storage.forTenant(...)`) and can never leave the tenant's prefix.
 
+### Wiring a cloud disk into the app (today)
+
+Laravel lets `config/filesystems.php` declare an `s3` disk and `FILESYSTEM_DISK` pick it. In a Strutvane app that doesn't work yet. The framework's `config/filesystems.ts` builds only `local` and `memory` disks, and an unknown `driver`, or a `FILESYSTEM_DISK` naming one, stops boot. [framework#204](https://github.com/vishwajit-vm/strutvane-framework/issues/204) proposes a driver registry that this package will use. Until it lands, do this:
+
+1. Keep `config/filesystems.ts` as it is (`local`, `public`), with `FILESYSTEM_DISK=local`.
+2. Build the cloud disk in your own provider's `boot()` and add it to the framework's storage manager, so `storage.disk('gcs')` and `storage.forTenant(...)` reach it:
+
+   ```ts
+   // app/providers/app.provider.ts
+   import { type Application, ServiceProvider, StorageManagerToken } from '@strutvane/framework'
+   import { GcsDisk, createGcsClient } from '@strutvane/storage/gcs'
+
+   export class AppServiceProvider extends ServiceProvider {
+     override boot(app: Application): void {
+       const env = process.env
+       const bucket = env.GOOGLE_CLOUD_STORAGE_BUCKET
+       if (!bucket) throw new Error('Set GOOGLE_CLOUD_STORAGE_BUCKET in .env')
+       app.make(StorageManagerToken).extend(
+         new GcsDisk({ bucket, client: createGcsClient({ projectId: env.GOOGLE_CLOUD_PROJECT }) }),
+       )
+     }
+   }
+   ```
+
+3. Choose the disk for uploads with `createFileManager({ disks, defaultDisk: 'gcs' })`, not with `FILESYSTEM_DISK`.
+4. Put the keys from the tables above in `.env`, and the same keys with **empty** values in `.env.example`. Never commit a key file or key JSON.
+
+There is no `node strut add storage` installer yet: it needs framework#204 so that the config it writes can be read.
+
 ### Fields (for models)
 
 ```ts
