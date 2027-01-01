@@ -1,6 +1,6 @@
 {
   "name": "@strutvane/storage",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Cloud storage and safe uploads for Strutvane apps: S3 (and R2, MinIO, Spaces) and Azure Blob disks from config/filesystems.ts, presigned and resumable direct-to-cloud uploads, magic-byte validation, EXIF/GPS stripping, virus scanning with quarantine, per-tenant quotas and attachments with orphan cleanup.",
   "keywords": [
     "strutvane",
